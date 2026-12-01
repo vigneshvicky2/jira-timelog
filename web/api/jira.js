@@ -32,7 +32,10 @@ async function relay(request) {
     body: request.method === 'POST' ? await request.text() : undefined,
     redirect: 'manual',
   })
-  return new Response(await upstream.arrayBuffer(), {
+  // 204/205/304 must have no body: passing one (even empty) makes Response() throw, which turned
+  // every successful transition or worklog delete into a 500 after Jira had already done it.
+  const empty = upstream.status === 204 || upstream.status === 205 || upstream.status === 304
+  return new Response(empty ? null : await upstream.arrayBuffer(), {
     status: upstream.status,
     headers: { 'content-type': upstream.headers.get('content-type') || 'application/json', 'cache-control': 'no-store' },
   })
