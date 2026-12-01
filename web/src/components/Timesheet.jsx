@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TARGET, fmt, fmtTime, fromIso, isWeekend, parseDuration, relativeLabel } from '../lib/time.js'
 import { useShallow } from 'zustand/react/shallow'
-import { isLeaveDay, lastWorkdayPlan, loggedOn, pendingOn, remainingOn, useStore } from '../store.js'
+import { isLeaveDay, lastWorkdayPlan, loggedOn, pendingOn, remainingOn, sprintTicketFor, useStore } from '../store.js'
 import { progressOf } from '../lib/progress.js'
 import ScrollArea from './ScrollArea.jsx'
 import { Count, Icon, KeyChip, Popover, Ring, Roll, Spinner } from './ui.jsx'
@@ -455,13 +455,16 @@ function MeetingEditor({ ed, onClose }) {
   const sprintIssues = useStore((s) => s.sprintIssues)
   const pinned = useStore((s) => s.pinned)
   const memory = useStore((s) => s.meetingMemory)
+  const timeOff = useStore((s) => s.timeOff)
   const setMeeting = useStore((s) => s.setMeeting)
   const removeMeeting = useStore((s) => s.removeMeeting)
   const searchAll = useStore((s) => s.searchAll)
-  const last = memory[m.title.toLowerCase().trim().replace(/\s+/g, ' ')] || null
+  const remembered = memory[m.title.toLowerCase().trim().replace(/\s+/g, ' ')] || null
+  // Suggest only this sprint's ticket: last sprint's key is swapped for its current copy, or dropped.
+  const last = useMemo(() => sprintTicketFor({ sprintIssues, timeOff }, remembered), [sprintIssues, timeOff, remembered])
 
   const [issue, setIssue] = useState(existing?.issue ?? null)
-  const [always, setAlways] = useState(!!last?.always)
+  const [always, setAlways] = useState(!!remembered?.always)
   const [secs, setSecs] = useState(existing?.seconds ?? m.minutes * 60)
   const [text, setText] = useState(fmt(existing?.seconds ?? m.minutes * 60))
   const [comment, setComment] = useState(existing?.comment ?? m.title)

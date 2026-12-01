@@ -5,6 +5,13 @@ data class ChangelogEntry(val version: String, val title: String, val items: Lis
 
 val CHANGELOG = listOf(
     ChangelogEntry(
+        "1.5.3", "Current sprint only",
+        listOf(
+            "Meetings now suggest only tickets in the current sprint. Last sprint's ticket is swapped for this sprint's ticket with the same name, or left out.",
+            "Meetings set to log automatically go to the current sprint's ticket, never last sprint's.",
+        ),
+    ),
+    ChangelogEntry(
         "1.5.2", "Right sprint count",
         listOf(
             "Sprint days left no longer counts the morning the next sprint starts, so a 2-week sprint shows 10 days, not 11.",

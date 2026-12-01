@@ -59,6 +59,19 @@ export const ticketDraft = (s, d, key) => s.drafts.find((x) => x.date === d && x
 const isLeaveLog = (s, w) => w.key === s.timeOff?.key || /time\s*off/i.test(w.summary || '')
 
 /**
+ * The current-sprint ticket a remembered meeting ticket [mem] stands for, or null.
+ * A meeting's last ticket is often last sprint's copy ("Scrum Ceremonies - Me" gets a new key
+ * every sprint), so it is matched by key first, then by summary; anything not in the active
+ * sprint is never suggested or auto-logged.
+ */
+export function sprintTicketFor(s, mem) {
+  if (!mem?.key) return null
+  const pool = s.timeOff ? [...s.sprintIssues, s.timeOff] : s.sprintIssues
+  const hit = pool.find((i) => i.key === mem.key) || (mem.summary && pool.find((i) => norm(i.summary || '') === norm(mem.summary)))
+  return hit ? { key: hit.key, summary: hit.summary } : null
+}
+
+/**
  * What "Copy last workday" would add on day [d]: the tickets logged on the most recent earlier
  * workday that has (non-leave) worklogs, minus tickets that already have time or drafts on [d].
  */
@@ -202,6 +215,16 @@ export const useStore = create((set, get) => ({
       get().noteSprint(sprint?.name)
       const projects = [...new Set(issues.map((i) => i.key.split('-')[0]))]
       set({ timeOff: await api.timeOff(projects) })
+      // Auto-added meeting drafts saved during an earlier sprint move to this sprint's ticket, or go.
+      set((s) => ({
+        drafts: s.drafts.flatMap((x) => {
+          if (!x.auto) return [x]
+          const issue = sprintTicketFor(s, x.issue)
+          return !issue ? [] : issue.key === x.issue.key ? [x] : [{ ...x, issue }]
+        }),
+      }))
+      // Recurring meetings resolve to sprint tickets, so they can only be added once these are known.
+      get().applyAlwaysMeetings()
     } catch (e) {
       get().toast(`Couldn't load sprint tickets. ${friendlyError(e)}`, 'error')
     }
@@ -286,9 +309,12 @@ export const useStore = create((set, get) => ({
       for (const m of s.meetings[d] || []) {
         const mem = s.meetingMemory[norm(m.title)]
         if (!mem?.always || s.meetingSkip[m.key] || s.drafts.some((x) => x.meetingKey === m.key)) continue
-        if ((s.worklogs[d] || []).some((w) => w.key === mem.key && w.start === m.start)) continue
+        // Only ever auto-log to a ticket in the current sprint (never last sprint's copy).
+        const issue = sprintTicketFor(s, mem)
+        if (!issue) continue
+        if ((s.worklogs[d] || []).some((w) => (w.key === issue.key || w.key === mem.key) && w.start === m.start)) continue
         add.push({
-          id: nextId++, date: d, issue: { key: mem.key, summary: mem.summary }, seconds: mem.seconds || m.minutes * 60,
+          id: nextId++, date: d, issue, seconds: mem.seconds || m.minutes * 60,
           start: m.start, comment: m.title, meetingKey: m.key, auto: true,
         })
       }
@@ -417,7 +443,7 @@ export const useStore = create((set, get) => ({
   removeMeeting(m) {
     set((s) => ({ drafts: s.drafts.filter((x) => x.meetingKey !== m.key), meetingSkip: { ...s.meetingSkip, [m.key]: true } }))
   },
-  lastTicketFor: (title) => get().meetingMemory[norm(title)] || null,
+  lastTicketFor: (title) => sprintTicketFor(get(), get().meetingMemory[norm(title)]),
   removeDraft(id) {
     set((s) => {
       const d = s.drafts.find((x) => x.id === id)

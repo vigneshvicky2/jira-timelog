@@ -456,7 +456,21 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         if (i >= 0) drafts[i] = drafts[i].copy(comment = text)
     }
 
-    fun rememberedIssue(title: String): Issue? = store.meetingIssue(title)
+    /** The meeting's last ticket, but only as a ticket in the current sprint (see [sprintTicketFor]). */
+    fun rememberedIssue(title: String): Issue? = sprintTicketFor(store.meetingIssue(title))
+
+    /**
+     * The current-sprint ticket [remembered] stands for, or null. A meeting's last ticket is often
+     * last sprint's copy ("Scrum Ceremonies - Me" gets a new key each sprint), so it is matched by
+     * key first, then by summary; tickets outside the active sprint are never suggested or auto-logged.
+     */
+    fun sprintTicketFor(remembered: Issue?): Issue? {
+        if (remembered == null) return null
+        val pool = suggestions + listOfNotNull(timeOff)
+        fun norm(t: String) = t.trim().lowercase().replace(Regex("\\s+"), " ")
+        return pool.firstOrNull { it.key == remembered.key }
+            ?: remembered.summary.takeIf { it.isNotBlank() }?.let { s -> pool.firstOrNull { norm(it.summary) == norm(s) } }
+    }
     fun rememberMeeting(title: String, issue: Issue) = store.rememberMeeting(title, issue)
     fun isMeetingAdded(m: Meeting) = drafts.any { it.meetingKey == m.key }
 
@@ -672,8 +686,12 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         if (!loadedOnce) return
         list.forEach { m ->
             if (!store.isAutoMeeting(m.title) || isMeetingAdded(m) || m.date > today || m.key in dismissedMeetings) return@forEach
-            val issue = store.meetingIssue(m.title) ?: return@forEach
-            val already = logsOn(m.date).any { it.issueKey == issue.key && it.comment.equals(m.title, ignoreCase = true) }
+            val remembered = store.meetingIssue(m.title) ?: return@forEach
+            // Only ever auto-log to a ticket in the current sprint (never last sprint's copy).
+            val issue = sprintTicketFor(remembered) ?: return@forEach
+            val already = logsOn(m.date).any {
+                (it.issueKey == issue.key || it.issueKey == remembered.key) && it.comment.equals(m.title, ignoreCase = true)
+            }
             if (!already) addDrafts(listOf(m.date), issue, { m.minutes * 60L }, m.start, m.title, m.key)
         }
     }
