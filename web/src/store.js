@@ -55,6 +55,15 @@ export function isLeaveDay(s, d) {
   if (key && s.drafts.some((x) => x.date === d && x.issue.key === key)) return true
   return (s.worklogs[d] || []).some((w) => w.key === key || /time\s*off/i.test(w.summary))
 }
+/** [rows] sorted by the user's saved order; rows never placed keep their incoming order, after the placed ones. */
+export function orderRows(rows, order) {
+  if (!order?.length) return rows
+  const pos = new Map(order.map((k, i) => [k, i]))
+  return rows
+    .map((r, i) => [r, pos.has(r.key) ? pos.get(r.key) : order.length + i])
+    .sort((a, b) => a[1] - b[1])
+    .map(([r]) => r)
+}
 export const ticketDraft = (s, d, key) => s.drafts.find((x) => x.date === d && x.issue.key === key && !x.meetingKey)
 const isLeaveLog = (s, w) => w.key === s.timeOff?.key || /time\s*off/i.test(w.summary || '')
 
@@ -130,6 +139,8 @@ export const useStore = create((set, get) => ({
   splashDone: false,
   timeOff: null,
   pinned: LS.get(P + 'pinned', []),
+  /** Ticket keys in the order the user dragged them to; keys not listed keep Jira's order after these. */
+  ticketOrder: LS.get(P + 'ticketOrder', []),
   drafts: LS.get(P + 'drafts', []),
   meetingMemory: LS.get(P + 'meetingMemory', {}),
   meetingSkip: LS.get(P + 'meetingSkip', {}),
@@ -525,6 +536,10 @@ export const useStore = create((set, get) => ({
   unpin(key) {
     set((s) => ({ pinned: s.pinned.filter((p) => p.key !== key) }))
   },
+  /** Saves a section's new row order; it goes first so it wins, other remembered keys keep theirs. */
+  setTicketOrder(keys) {
+    set((s) => ({ ticketOrder: [...keys, ...s.ticketOrder.filter((k) => !keys.includes(k))].slice(0, 300) }))
+  },
   searchAll: (q) => (api ? api.searchAll(q) : Promise.resolve([])),
 
   // ---------- submit ----------
@@ -708,6 +723,7 @@ if (typeof window !== 'undefined') {
 useStore.subscribe((s, prev) => {
   if (s.drafts !== prev.drafts) LS.set(P + 'drafts', s.drafts.map(({ error, ...d }) => ({ ...d, error: error || null })))
   if (s.pinned !== prev.pinned) LS.set(P + 'pinned', s.pinned)
+  if (s.ticketOrder !== prev.ticketOrder) LS.set(P + 'ticketOrder', s.ticketOrder)
   if (s.meetingMemory !== prev.meetingMemory) LS.set(P + 'meetingMemory', s.meetingMemory)
   if (s.meetingSkip !== prev.meetingSkip) LS.set(P + 'meetingSkip', s.meetingSkip)
   if (s.settings !== prev.settings) LS.set(P + 'settings', s.settings)

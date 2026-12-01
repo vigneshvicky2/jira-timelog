@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TARGET, fmt, fmtTime, fromIso, isWeekend, parseDuration, relativeLabel } from '../lib/time.js'
 import { useShallow } from 'zustand/react/shallow'
-import { isLeaveDay, lastWorkdayPlan, loggedOn, pendingOn, remainingOn, sprintTicketFor, useStore } from '../store.js'
+import { isLeaveDay, lastWorkdayPlan, loggedOn, orderRows, pendingOn, remainingOn, sprintTicketFor, useStore } from '../store.js'
 import { progressOf } from '../lib/progress.js'
 import ScrollArea from './ScrollArea.jsx'
 import { Count, Icon, KeyChip, Popover, Ring, Roll, Spinner } from './ui.jsx'
@@ -18,6 +18,8 @@ export default function Timesheet({ onOpenSettings }) {
   const sprintName = useStore((s) => s.sprintName)
   const timeOff = useStore((s) => s.timeOff)
   const pinned = useStore((s) => s.pinned)
+  const ticketOrder = useStore((s) => s.ticketOrder)
+  const setTicketOrder = useStore((s) => s.setTicketOrder)
   const meetings = useStore((s) => s.meetings)
   const calendarState = useStore((s) => s.calendarState)
   const loading = useStore((s) => s.loading)
@@ -29,6 +31,8 @@ export default function Timesheet({ onOpenSettings }) {
   const [editor, setEditor] = useState(null)
   const [meetingEd, setMeetingEd] = useState(null)
   const [dayMenu, setDayMenu] = useState(null)
+  // live row order while a ticket is being dragged: { sec, key, keys }
+  const [drag, setDrag] = useState(null)
   const days = selected
 
   // per-cell lookups
@@ -50,19 +54,29 @@ export default function Timesheet({ onOpenSettings }) {
     const seen = new Set()
     const take = (list) => list.filter((i) => i && !seen.has(i.key) && seen.add(i.key))
     const leave = take(timeOff ? [timeOff] : [])
-    const sprint = take(sprintIssues)
+    const sprint = orderRows(take(sprintIssues), ticketOrder)
     const others = [...pinned.map((p) => ({ ...p, pinned: true }))]
     for (const d of drafts) if (days.includes(d.date)) others.push(d.issue)
     for (const day of days) for (const w of worklogs[day] || []) others.push({ key: w.key, summary: w.summary })
-    const other = take(others)
+    const other = orderRows(take(others), ticketOrder)
     return [
       leave.length && { id: 'leave', title: 'Leave', sub: 'Shared time-off ticket', icon: 'beach', rows: leave, leave: true },
       { id: 'sprint', title: 'Sprint tickets', sub: sprintName || 'Assigned to you in the active sprint', icon: 'bolt', rows: sprint },
       other.length && { id: 'other', title: 'Other tickets', sub: 'Searched, pinned or already logged', icon: 'search', rows: other },
     ].filter(Boolean)
-  }, [timeOff, sprintIssues, pinned, drafts, days, worklogs, sprintName])
+  }, [timeOff, sprintIssues, pinned, drafts, days, worklogs, sprintName, ticketOrder])
 
-  const flat = useMemo(() => sections.flatMap((s) => s.rows.map((r) => ({ ...r, leave: !!s.leave }))), [sections])
+  // while dragging, the dragged section shows the live order
+  const shown = useMemo(() => {
+    if (!drag) return sections
+    return sections.map((sec) => {
+      if (sec.id !== drag.sec) return sec
+      const byKey = new Map(sec.rows.map((r) => [r.key, r]))
+      return { ...sec, rows: drag.keys.map((k) => byKey.get(k)).filter(Boolean) }
+    })
+  }, [sections, drag])
+
+  const flat = useMemo(() => shown.flatMap((s) => s.rows.map((r) => ({ ...r, leave: !!s.leave }))), [shown])
   const rowIndex = useMemo(() => Object.fromEntries(flat.map((r, i) => [r.key, i])), [flat])
 
   // desktop: the ticket column stays readable (290-420px) and the days share the rest, so on a
@@ -106,6 +120,60 @@ export default function Timesheet({ onOpenSettings }) {
       e.preventDefault()
       openCell(el, e.key)
     }
+  }
+
+  // ---- drag to reorder (grip handle; pointer works for mouse and touch, Alt+arrows for keyboard) ----
+  // Listens on window, not with pointer capture: moving the row in the DOM drops the capture.
+  const dragRef = useRef(null)
+  const sectionsRef = useRef(sections)
+  sectionsRef.current = sections
+  const startDrag = (e, sec, key) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    dragRef.current = { sec: sec.id, key, keys: sec.rows.map((r) => r.key) }
+    setDrag(dragRef.current)
+    const move = (ev) => {
+      const d = dragRef.current
+      if (!d) return
+      // slot = how many of the other rows have their middle above the pointer
+      let to = 0
+      for (const el of sheetRef.current?.querySelectorAll(`[data-sec="${d.sec}"] [data-rowkey]`) || []) {
+        if (el.dataset.rowkey === d.key) continue
+        const r = el.getBoundingClientRect()
+        if (ev.clientY > r.top + r.height / 2) to++
+      }
+      if (d.keys[to] === d.key) return
+      const keys = d.keys.filter((k) => k !== d.key)
+      keys.splice(to, 0, d.key)
+      dragRef.current = { ...d, keys }
+      setDrag(dragRef.current)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      const d = dragRef.current
+      dragRef.current = null
+      setDrag(null)
+      const sec = d && sectionsRef.current.find((x) => x.id === d.sec)
+      if (sec && d.keys.join() !== sec.rows.map((r) => r.key).join()) setTicketOrder(d.keys)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
+  const keyMove = (e, sec, key) => {
+    const dir = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+    if (!dir || !e.altKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    const keys = sec.rows.map((r) => r.key)
+    const i = keys.indexOf(key)
+    const j = i + dir
+    if (j < 0 || j >= keys.length) return
+    ;[keys[i], keys[j]] = [keys[j], keys[i]]
+    setTicketOrder(keys)
+    requestAnimationFrame(() => sheetRef.current?.querySelector(`[data-rowkey="${key}"] .rh-grip`)?.focus())
   }
 
   const closeEditor = (move) => {
@@ -155,8 +223,8 @@ export default function Timesheet({ onOpenSettings }) {
         </div>
 
         {/* ticket sections */}
-        {sections.map((sec) => (
-          <div key={sec.id} className="section">
+        {shown.map((sec) => (
+          <div key={sec.id} className={'section' + (drag?.sec === sec.id ? ' reordering' : '')} data-sec={sec.id}>
             <div className="row section-label">
               <div className="rowhead">
                 <span className={'sec-icon ' + sec.id}><Icon name={sec.icon} size={14} /></span>
@@ -172,13 +240,20 @@ export default function Timesheet({ onOpenSettings }) {
                 const r = rowIndex[row.key]
                 const rowTotal = days.reduce((a, d) => a + (index.pending[d + '|' + row.key]?.seconds || 0), 0)
                 return (
-                  <motion.div key={row.key} className={'row ticket' + (sec.leave ? ' leave-row' : '')} layout="position"
+                  <motion.div key={row.key} data-rowkey={row.key}
+                    className={'row ticket' + (sec.leave ? ' leave-row' : '') + (drag?.key === row.key ? ' dragging' : '')} layout="position"
                     initial={{ opacity: 0, y: 16, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, x: -24, transition: { duration: 0.18 } }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8, delay: Math.min(ri, 10) * 0.045 }}>
+                    transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8, delay: drag ? 0 : Math.min(ri, 10) * 0.045 }}>
                     <div className="rowhead peekable" role="button" tabIndex={-1} title="Show ticket details"
                       onClick={(e) => { if (!e.target.closest('button')) openPeek(row) }}>
                       <div className="rh-line">
+                        {!sec.leave && sec.rows.length > 1 && (
+                          <button className="rh-grip" title="Drag to reorder (or Alt+↑/↓)" aria-label={`Reorder ${row.key}`}
+                            onPointerDown={(e) => startDrag(e, sec, row.key)} onKeyDown={(e) => keyMove(e, sec, row.key)}>
+                            <Icon name="grip" size={16} />
+                          </button>
+                        )}
                         <KeyChip k={row.key} className={sec.leave ? 'leave' : ''} />
                         <Icon name="info" size={14} className="rh-info" />
                         {rowTotal > 0 && <Roll className="rh-total">{fmt(rowTotal)}</Roll>}

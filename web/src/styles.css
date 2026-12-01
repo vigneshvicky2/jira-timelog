@@ -361,6 +361,22 @@ button.avatar:hover { transform: scale(1.06); }
 .row.ticket .rowhead, .row.ticket .cell { border-bottom: 1px solid var(--border); }
 .row.ticket:hover .rowhead, .row.ticket:hover .cell:not(.has) { background: color-mix(in srgb, var(--surface-2) 60%, var(--surface)); }
 .rh-line { display: flex; align-items: center; gap: 8px; }
+/* drag-to-reorder handle: shows on hover/focus, always on touch screens */
+.rh-grip {
+  display: grid; place-items: center; width: 18px; height: 24px; margin: 0 -4px 0 -6px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--muted);
+  cursor: grab; touch-action: none; opacity: 0; transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.row:hover .rh-grip, .rh-grip:focus-visible, .row.dragging .rh-grip { opacity: 1; }
+.rh-grip:hover, .rh-grip:focus-visible { background: var(--surface-2); color: var(--text); }
+.rh-grip:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (hover: none) { .rh-grip { opacity: 0.7; } }
+.section.reordering, .section.reordering * { cursor: grabbing !important; user-select: none; }
+.row.ticket.dragging { position: relative; z-index: 5; }
+.row.ticket.dragging .rowhead, .row.ticket.dragging .cell {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface)) !important;
+}
+.row.ticket.dragging .rowhead { box-shadow: inset 3px 0 0 var(--primary); }
 .rh-total { margin-left: auto; font-size: 12px; font-weight: 800; color: var(--primary); }
 .rh-unpin { opacity: 0; transition: opacity 0.15s; }
 .row:hover .rh-unpin { opacity: 1; }
