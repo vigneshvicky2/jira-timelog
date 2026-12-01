@@ -29,6 +29,10 @@
                 <action android:name="io.github.vigneshvicky2.timelog.LOG_TIME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="io.github.vigneshvicky2.timelog.OPEN_UPDATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
@@ -49,6 +53,7 @@
         </provider>
 
         <receiver android:name=".reminder.ReminderReceiver" android:exported="false" />
+        <receiver android:name=".update.UpdateCheckReceiver" android:exported="false" />
         <receiver android:name=".reminder.RescheduleReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

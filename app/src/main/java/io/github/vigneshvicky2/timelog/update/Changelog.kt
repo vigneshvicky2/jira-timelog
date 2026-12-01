@@ -5,6 +5,13 @@ data class ChangelogEntry(val version: String, val title: String, val items: Lis
 
 val CHANGELOG = listOf(
     ChangelogEntry(
+        "1.5.4", "Update alerts",
+        listOf(
+            "Stint now checks for updates in the background and sends a notification when a new version is out.",
+            "Tap the notification to see what's new, or Update now to download it straight away.",
+        ),
+    ),
+    ChangelogEntry(
         "1.5.3", "Current sprint only",
         listOf(
             "Meetings now suggest only tickets in the current sprint. Last sprint's ticket is swapped for this sprint's ticket with the same name, or left out.",

@@ -50,6 +50,8 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     var whatsNew by mutableStateOf<List<ChangelogEntry>>(emptyList()); private set
 
     private var job: Job? = null
+    /** Opened from the update notification's "Update now": download as soon as the check finds it. */
+    private var downloadWhenFound = false
 
     init {
         // "What's new" once per update: shown when the installed version is newer than the last one seen.
@@ -64,6 +66,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         }
         // stale downloads from earlier versions
         File(app.cacheDir, "updates").listFiles()?.forEach { if (!it.name.contains(currentVersion)) it.delete() }
+        UpdateNotifier.clearIfInstalled(app, currentVersion)
         check(userInitiated = false)
     }
 
@@ -91,7 +94,30 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 if (userInitiated) UpdateState.Failed(friendly(e), null) else UpdateState.Idle
             }
+            if (downloadWhenFound && state is UpdateState.Available) {
+                downloadWhenFound = false
+                download()
+            }
         }
+    }
+
+    /** Tapped the update notification: show the prompt, and with [download] start downloading right away. */
+    fun openFromNotification(download: Boolean) {
+        UpdateNotifier.dismiss(getApplication())
+        when {
+            download && state is UpdateState.Available -> { promptVisible = true; download() }
+            state is UpdateState.Available || state is UpdateState.Downloading || state is UpdateState.ReadyToInstall -> promptVisible = true
+            else -> { downloadWhenFound = download; checkNow() }
+        }
+    }
+
+    private fun checkNow() {
+        if (state is UpdateState.Checking) {
+            // the launch check is already running; it will show the prompt (and download) when done
+            promptVisible = true
+            return
+        }
+        check(userInitiated = true)
     }
 
     fun later() {
@@ -143,30 +169,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private suspend fun fetchLatest(): Release? = withContext(Dispatchers.IO) {
-        val c = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000; readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Stint-Android")
-        }
-        try {
-            if (c.responseCode == 404) return@withContext null
-            if (c.responseCode !in 200..299) throw IllegalStateException("GitHub returned ${c.responseCode}")
-            val o = JSONObject(c.inputStream.bufferedReader().readText())
-            val assets = o.optJSONArray("assets")
-            val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
-                .firstOrNull { it.optString("name").endsWith(".apk") } ?: return@withContext null
-            Release(
-                version = o.optString("tag_name").removePrefix("v"),
-                notes = o.optString("body").trim(),
-                apkUrl = apk.getString("browser_download_url"),
-                size = apk.optLong("size"),
-                pageUrl = o.optString("html_url"),
-            )
-        } finally {
-            c.disconnect()
-        }
-    }
+    private suspend fun fetchLatest(): Release? = withContext(Dispatchers.IO) { fetchLatestRelease() }
 
     private fun fetchApk(r: Release, onProgress: (Float) -> Unit): File {
         val dir = File(getApplication<Application>().cacheDir, "updates").apply { mkdirs() }
@@ -220,6 +223,32 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val REPO = "vigneshvicky2/jira-timelog"
+
+        /** The latest GitHub release with an APK, or null if there is none. Blocking: call off the main thread. */
+        fun fetchLatestRelease(): Release? {
+            val c = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 15_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Stint-Android")
+            }
+            try {
+                if (c.responseCode == 404) return null
+                if (c.responseCode !in 200..299) throw IllegalStateException("GitHub returned ${c.responseCode}")
+                val o = JSONObject(c.inputStream.bufferedReader().readText())
+                val assets = o.optJSONArray("assets")
+                val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
+                    .firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
+                return Release(
+                    version = o.optString("tag_name").removePrefix("v"),
+                    notes = o.optString("body").trim(),
+                    apkUrl = apk.getString("browser_download_url"),
+                    size = apk.optLong("size"),
+                    pageUrl = o.optString("html_url"),
+                )
+            } finally {
+                c.disconnect()
+            }
+        }
 
         /** True when version [a] is newer than [b] (dotted numbers, e.g. 1.10.0 > 1.9.2). */
         fun newer(a: String, b: String): Boolean {

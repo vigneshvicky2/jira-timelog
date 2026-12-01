@@ -22,12 +22,26 @@ import io.github.vigneshvicky2.timelog.ui.SetupScreen
 import io.github.vigneshvicky2.timelog.ui.TimelogTheme
 
 class MainActivity : ComponentActivity() {
+    private val notifPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+
+    /** Update (and reminder) notifications need permission on Android 13+: ask once, after the splash. */
+    private fun askNotificationsOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("timelog", MODE_PRIVATE)
+        if (prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val vmMain = androidx.lifecycle.ViewModelProvider(this)[TimelogViewModel::class.java]
         val quickLaunch = intent?.action == io.github.vigneshvicky2.timelog.reminder.Reminders.ACTION_LOG
         if (quickLaunch && savedInstanceState == null) handleLog(vmMain)
+        io.github.vigneshvicky2.timelog.update.UpdateNotifier.schedule(this)
+        if (intent?.action == io.github.vigneshvicky2.timelog.update.UpdateNotifier.ACTION_UPDATE && savedInstanceState == null) handleUpdate(intent)
         setContent {
             TimelogTheme {
                 val vm: TimelogViewModel = viewModel()
@@ -42,7 +56,7 @@ class MainActivity : ComponentActivity() {
                     io.github.vigneshvicky2.timelog.ui.IssuePeekHost(vm)
                     var splash by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(savedInstanceState == null && !quickLaunch) }
                     // Hold update prompts and "What's new" until the splash has finished.
-                    androidx.compose.runtime.LaunchedEffect(splash) { if (!splash) vm.onSplashDone() }
+                    androidx.compose.runtime.LaunchedEffect(splash) { if (!splash) { vm.onSplashDone(); if (vm.configured) askNotificationsOnce() } }
                     if (splash) io.github.vigneshvicky2.timelog.ui.SplashOverlay(onDone = { splash = false })
                     else io.github.vigneshvicky2.timelog.update.UpdateHost(viewModel())
                 } }
@@ -55,6 +69,13 @@ class MainActivity : ComponentActivity() {
         if (intent.action == io.github.vigneshvicky2.timelog.reminder.Reminders.ACTION_LOG) {
             handleLog(androidx.lifecycle.ViewModelProvider(this)[TimelogViewModel::class.java])
         }
+        if (intent.action == io.github.vigneshvicky2.timelog.update.UpdateNotifier.ACTION_UPDATE) handleUpdate(intent)
+    }
+
+    /** Opened from the "update available" notification: show the update prompt (and download on "Update now"). */
+    private fun handleUpdate(intent: android.content.Intent) {
+        androidx.lifecycle.ViewModelProvider(this)[io.github.vigneshvicky2.timelog.update.UpdateViewModel::class.java]
+            .openFromNotification(intent.getBooleanExtra(io.github.vigneshvicky2.timelog.update.UpdateNotifier.EXTRA_DOWNLOAD, false))
     }
 
     /** Opened from the "Log time" shortcut, widget or reminder: go straight to Add time. */

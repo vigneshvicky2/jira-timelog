@@ -130,7 +130,10 @@ class ReminderReceiver : BroadcastReceiver() {
 
 /** Alarms are cleared on reboot / app update / clock change, so put the next one back. */
 class RescheduleReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Reminders.schedule(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        Reminders.schedule(context)
+        io.github.vigneshvicky2.timelog.update.UpdateNotifier.schedule(context)
+    }
 }
 
 object ReminderMessages {
