@@ -436,6 +436,9 @@ button.avatar:hover { transform: scale(1.06); }
   box-shadow: var(--shadow-lg); padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 24px); overflow: auto;
 }
 .pop-head { display: flex; flex-direction: column; gap: 4px; }
+.todo-block { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; color: var(--over-ink); background: color-mix(in srgb, var(--over-ink) 10%, transparent); font-size: 13px; line-height: 1.35; }
+.todo-block span { flex: 1; }
+.todo-block .btn { flex: none; }
 .pop-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .time-input {
   display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 6px 0 12px; border-radius: 14px; border: 1.5px solid var(--border);

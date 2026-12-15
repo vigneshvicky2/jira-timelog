@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TARGET, fmt, fmtTime, fromIso, isWeekend, parseDuration, relativeLabel } from '../lib/time.js'
 import { useShallow } from 'zustand/react/shallow'
-import { isLeaveDay, lastWorkdayPlan, loggedOn, orderRows, pendingOn, remainingOn, sprintTicketFor, useStore } from '../store.js'
+import { isLeaveDay, isTodoBlocked, lastWorkdayPlan, loggedOn, orderRows, pendingOn, remainingOn, sprintTicketFor, useStore } from '../store.js'
 import { progressOf } from '../lib/progress.js'
 import ScrollArea from './ScrollArea.jsx'
 import { Count, Icon, KeyChip, Popover, Ring, Roll, Spinner } from './ui.jsx'
@@ -402,6 +402,9 @@ function CellEditor({ ed, onClose }) {
   const setCell = useStore((s) => s.setCell)
   const setCellComment = useStore((s) => s.setCellComment)
   const copyCellToSelected = useStore((s) => s.copyCellToSelected)
+  const todo = useStore((s) => !leave && isTodoBlocked(s, issue))
+  const startProgress = useStore((s) => s.startProgress)
+  const [moving, setMoving] = useState(false)
   const [text, setText] = useState(ed.initial ?? (draft ? fmt(draft.seconds) : ''))
   const [comment, setComment] = useState(draft?.comment ?? '')
   const inputRef = useRef(null)
@@ -428,6 +431,17 @@ function CellEditor({ ed, onClose }) {
         <div className="pop-title" title={issue.summary}>{issue.summary}</div>
         <div className="muted small">{fromIso(date).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</div>
       </div>
+
+      {todo && (
+        <div className="todo-block" role="alert">
+          <Icon name="alert" size={15} />
+          <span>This ticket is still To Do. Move it to In Progress to log time.</span>
+          <motion.button className="btn primary small" disabled={moving} whileTap={{ scale: 0.95 }}
+            onClick={() => { setMoving(true); startProgress(issue).catch(() => {}).finally(() => setMoving(false)) }}>
+            {moving ? <Spinner size={13} /> : 'Move to In Progress'}
+          </motion.button>
+        </div>
+      )}
 
       {leave && (
         <div className="leave-opts">
@@ -458,17 +472,17 @@ function CellEditor({ ed, onClose }) {
             </motion.span>
           )}
         </AnimatePresence>
-        <motion.button className="btn primary small" disabled={parsed == null} whileTap={{ scale: 0.95 }} onClick={() => apply(parsed)}>Set</motion.button>
+        <motion.button className="btn primary small" disabled={parsed == null || todo} whileTap={{ scale: 0.95 }} onClick={() => apply(parsed)}>Set</motion.button>
       </div>
 
       {!leave && (
         <div className="presets-grid">
           {PRESETS.map((m) => (
-            <motion.button key={m} className={'chip' + (draft?.seconds === m * 60 ? ' on' : '')} whileTap={{ scale: 0.92 }} onClick={() => apply(m * 60)}>
+            <motion.button key={m} className={'chip' + (draft?.seconds === m * 60 ? ' on' : '')} disabled={todo} whileTap={{ scale: 0.92 }} onClick={() => apply(m * 60)}>
               {fmt(m * 60)}
             </motion.button>
           ))}
-          <motion.button className="chip fill-day wide" disabled={fill <= 0} whileTap={{ scale: 0.95 }} onClick={() => apply(fill)}>
+          <motion.button className="chip fill-day wide" disabled={fill <= 0 || todo} whileTap={{ scale: 0.95 }} onClick={() => apply(fill)}>
             Fill day {fill > 0 ? `· ${fmt(fill)}` : ''}
           </motion.button>
         </div>

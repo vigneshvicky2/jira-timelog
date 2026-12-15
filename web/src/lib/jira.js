@@ -185,7 +185,13 @@ export function createJira({ site, email, token }) {
       return out.filter((i) => !seen.has(i.key) && seen.add(i.key))
     },
 
-    async addWorklog(d) {
+    /** Refuses tickets that are still To Do (checked live, so stale drafts can't slip through). */
+    async addWorklog(d, { allowTodo = false } = {}) {
+      if (!allowTodo) {
+        const o = await request('GET', `rest/api/3/issue/${d.issue.key}?fields=status`)
+        const st = o.fields?.status
+        if (st?.statusCategory?.key === 'new') throw new JiraError(409, todoBlocked(d.issue.key, st.name))
+      }
       const body = { timeSpentSeconds: d.seconds, started: jiraStarted(d.date, d.start) }
       if (d.comment?.trim()) body.comment = adf(d.comment)
       await request('POST', `rest/api/3/issue/${d.issue.key}/worklog`, body)
@@ -209,6 +215,8 @@ export function createJira({ site, email, token }) {
   }
 }
 
+export const todoBlocked = (key, status = 'To Do') =>
+  `${key} is still ${status || 'To Do'}. Move it to In Progress before logging time.`
 export const OFFLINE = "You're offline. Check your connection and retry."
 export const BAD_KEY = 'Jira rejected your API key. Reconnect in Settings.'
 export const NOT_FOUND = "That ticket no longer exists or you can't see it."

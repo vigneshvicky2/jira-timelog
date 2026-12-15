@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { createDemoJira, demoMeetings } from './lib/demo.js'
 import { loadCalendars, meetingsBetween } from './lib/ics.js'
-import { createJira, friendlyError } from './lib/jira.js'
+import { createJira, friendlyError, todoBlocked } from './lib/jira.js'
 import { progressOf } from './lib/progress.js'
 import { TARGET, addDays, addMonths, fmt, fromIso, isWeekend, monthStart, todayIso } from './lib/time.js'
 
@@ -39,6 +39,12 @@ const DEFAULT_SETTINGS = { icsUrls: [], reminder: { enabled: false, time: '18:00
 let api = null
 let calendars = null
 const detailsCache = new Map()
+
+/** Status category we know for [key] ('new' = To Do), from the sprint list or opened ticket details. */
+const knownCategory = (s, issue) =>
+  s.sprintIssues.find((i) => i.key === issue.key)?.statusCategory || detailsCache.get(issue.key)?.statusCategory || issue.statusCategory || ''
+/** Time can't be logged on To Do tickets; the sprint's Time off ticket is exempt. */
+export const isTodoBlocked = (s, issue) => issue.key !== s.timeOff?.key && knownCategory(s, issue) === 'new'
 /** Worklogs removed in the UI whose Jira delete is waiting out the Undo window. */
 const pendingDeletes = new Map()
 let nextId = Date.now()
@@ -383,6 +389,7 @@ export const useStore = create((set, get) => ({
 
   // ---------- drafts ----------
   setCell(date, issue, seconds, comment) {
+    if (seconds > 0 && isTodoBlocked(get(), issue)) return get().blockTodo(issue)
     set((s) => {
       const drafts = [...s.drafts]
       const i = drafts.findIndex((x) => x.date === date && x.issue.key === issue.key && !x.meetingKey)
@@ -434,6 +441,7 @@ export const useStore = create((set, get) => ({
     for (const d of days) get().setCell(d, t, seconds, comment)
   },
   setMeeting(m, issue, seconds, comment, always) {
+    if (isTodoBlocked(get(), issue)) return get().blockTodo(issue)
     set((s) => {
       const { [m.key]: _, ...meetingSkip } = s.meetingSkip
       const prev = s.meetingMemory[norm(m.title)]
@@ -553,7 +561,7 @@ export const useStore = create((set, get) => ({
     for (let i = 0; i < batch.length; i++) {
       const d = batch[i]
       try {
-        await api.addWorklog(d)
+        await api.addWorklog(d, { allowTodo: d.issue.key === get().timeOff?.key })
         ok++
         total += d.seconds
         set((s) => ({ drafts: s.drafts.filter((x) => x.id !== d.id) }))
@@ -578,7 +586,7 @@ export const useStore = create((set, get) => ({
     if (!api || !d || get().retrying[id] || get().submitting) return
     set((s) => ({ retrying: { ...s.retrying, [id]: true } }))
     try {
-      await api.addWorklog(d)
+      await api.addWorklog(d, { allowTodo: d.issue.key === get().timeOff?.key })
       set((s) => ({ drafts: s.drafts.filter((x) => x.id !== id) }))
       get().afterLogged([d])
       get().toast(`Logged ${fmt(d.seconds)} on ${d.issue.key}`, 'success')
@@ -636,6 +644,15 @@ export const useStore = create((set, get) => ({
           restore()
         },
       },
+    })
+  },
+
+  /** Explains why time can't go on a To Do ticket and offers to move it to In Progress. */
+  blockTodo(issue) {
+    const cat = get().sprintIssues.find((i) => i.key === issue.key) || detailsCache.get(issue.key) || issue
+    get().toast(todoBlocked(issue.key, cat.status), 'error', {
+      duration: 8000,
+      action: { label: 'Move to In Progress', run: () => get().startProgress({ ...issue, ...cat }).catch(() => {}) },
     })
   },
 
