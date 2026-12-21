@@ -8,24 +8,55 @@ export class JiraError extends Error {
   }
 }
 
-/** Jira Cloud REST v3 client that talks through the same-origin relay (/api/jira). */
-export function createJira({ site, email, token }) {
-  const auth = 'Basic ' + btoa(unescape(encodeURIComponent(`${email}:${token}`)))
+/** One refresh at a time, shared by every request that hit an expired token. */
+let refreshing = null
+function refreshSession() {
+  refreshing ||= fetch('/api/auth/session', { method: 'POST', headers: { 'x-stint': '1' } })
+    .then((r) => r.ok)
+    .catch(() => false)
+    .finally(() => setTimeout(() => (refreshing = null), 0))
+  return refreshing
+}
+
+/**
+ * Jira Cloud REST v3 client that talks through the same-origin relay (/api/jira).
+ * mode 'oauth': Atlassian sign-in; the relay reads the token from an HttpOnly cookie, so this page
+ * never sees it. Otherwise: legacy email + API token (Basic auth).
+ * onSignedOut runs when the Atlassian session can't be refreshed any more.
+ */
+export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
+  const oauth = mode === 'oauth'
+  const headers = oauth
+    ? { 'x-stint-auth': 'oauth', 'content-type': 'application/json' }
+    : {
+        authorization: 'Basic ' + btoa(unescape(encodeURIComponent(`${email}:${token}`))),
+        'x-jira-site': site,
+        'content-type': 'application/json',
+      }
   let sprintField
 
-  async function request(method, path, body) {
-    let res
+  async function send(method, path, body) {
     try {
-      res = await fetch(`/api/jira/${path}`, {
-        method,
-        headers: { authorization: auth, 'x-jira-site': site, 'content-type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined,
-      })
+      return await fetch(`/api/jira/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined })
     } catch {
       throw new JiraError(0, OFFLINE)
     }
-    const text = await res.text()
-    if (!res.ok) throw new JiraError(res.status, errorMessage(res.status, text))
+  }
+
+  async function request(method, path, body) {
+    let res = await send(method, path, body)
+    let text = await res.text()
+    if (oauth && res.status === 401) {
+      if (errorCode(text) === 'expired' && (await refreshSession())) {
+        res = await send(method, path, body)
+        text = await res.text()
+      }
+      if (res.status === 401) {
+        onSignedOut?.()
+        throw new JiraError(401, SIGNED_OUT)
+      }
+    }
+    if (!res.ok) throw new JiraError(res.status, oauth && res.status === 403 ? NO_ACCESS : errorMessage(res.status, text))
     return text ? JSON.parse(text) : null
   }
 
@@ -61,7 +92,7 @@ export function createJira({ site, email, token }) {
   return {
     async myself() {
       const me = await request('GET', 'rest/api/3/myself')
-      return { accountId: me.accountId, displayName: me.displayName }
+      return { accountId: me.accountId, displayName: me.displayName, email: me.emailAddress || '' }
     },
 
     async sprintIssues() {
@@ -219,7 +250,17 @@ export const todoBlocked = (key, status = 'To Do') =>
   `${key} is still ${status || 'To Do'}. Move it to In Progress before logging time.`
 export const OFFLINE = "You're offline. Check your connection and retry."
 export const BAD_KEY = 'Jira rejected your API key. Reconnect in Settings.'
+export const SIGNED_OUT = 'Your Atlassian sign-in expired. Sign in again.'
+export const NO_ACCESS = "Jira didn't allow that for your account."
 export const NOT_FOUND = "That ticket no longer exists or you can't see it."
+
+function errorCode(text) {
+  try {
+    return JSON.parse(text).error || null
+  } catch {
+    return null
+  }
+}
 
 /** Turns a Jira HTTP failure into a sentence a person can act on. */
 function errorMessage(status, text) {

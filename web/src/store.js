@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { createDemoJira, demoMeetings } from './lib/demo.js'
 import { loadCalendars, meetingsBetween } from './lib/ics.js'
 import { createJira, friendlyError, todoBlocked } from './lib/jira.js'
+import { CHANGELOG, unseenSince } from './lib/changelog.js'
 import { progressOf } from './lib/progress.js'
 import { TARGET, addDays, addMonths, fmt, fromIso, isWeekend, monthStart, todayIso } from './lib/time.js'
 
@@ -123,10 +124,20 @@ export function dayPhrase(from, d) {
   return 'On ' + fromIso(from).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
+/** Last app version whose "What's new" the person has seen (see lib/changelog.js). */
+const SEEN_KEY = 'tl.whatsNewSeen'
+const markSeen = () => LS.set(SEEN_KEY, __APP_VERSION__)
+
+const makeApi = (config, get) => createJira(config, { onSignedOut: () => get().signedOut() })
+
 export const useStore = create((set, get) => ({
   demo: DEMO,
   config: DEMO ? { site: 'demo.atlassian.net', email: 'alex@example.com', token: 'demo' } : LS.get('tl.config', null),
   me: DEMO ? null : LS.get('tl.me', null),
+  /** Message shown on the sign-in screen (Atlassian sign-in failed or expired). */
+  authError: null,
+  /** Changelog entries to show in the "What's new" sheet, or null. */
+  whatsNew: null,
   settings: { ...DEFAULT_SETTINGS, ...LS.get(P + 'settings', {}) },
   today: todayIso(),
   month: monthStart(todayIso()),
@@ -166,9 +177,27 @@ export const useStore = create((set, get) => ({
 
   // ---------- session ----------
   async init() {
+    if (!DEMO) {
+      // Atlassian sends people back to /?auth=ok or /?auth_error=<message> (see api/auth/callback.js).
+      const url = new URL(location.href)
+      const ok = url.searchParams.get('auth') === 'ok'
+      const err = url.searchParams.get('auth_error')
+      if (ok || err) {
+        url.searchParams.delete('auth')
+        url.searchParams.delete('auth_error')
+        history.replaceState(null, '', url.pathname + url.search + url.hash)
+      }
+      if (err) set({ authError: err })
+      if (ok && !get().config) return get().finishSignIn()
+    }
     const { config } = get()
     if (!config) return
-    api = DEMO ? createDemoJira() : createJira(config)
+    // Existing users see what changed since their last visit (or the latest notes, the first time).
+    if (!DEMO) {
+      const unseen = unseenSince(LS.get(SEEN_KEY, null), __APP_VERSION__)
+      if (unseen.length) set({ whatsNew: unseen })
+    }
+    api = DEMO ? createDemoJira() : makeApi(config, get)
     if (!get().me) {
       try {
         const me = await api.myself()
@@ -181,6 +210,34 @@ export const useStore = create((set, get) => ({
     }
     get().refresh()
     get().loadCalendar()
+  },
+
+  /** After Atlassian's consent screen: the session cookie is set, so load who signed in. */
+  async finishSignIn() {
+    try {
+      const s = await fetch('/api/auth/session').then((r) => r.json())
+      if (!s.signedIn) throw new Error('Sign-in did not complete. Try again.')
+      const config = { mode: 'oauth', site: s.site, email: '' }
+      const a = makeApi(config, get)
+      const me = await a.myself()
+      config.email = me.email
+      markSeen() // brand-new users start fresh: no release notes on their first visit
+      LS.set('tl.config', config)
+      LS.set('tl.me', me)
+      api = a
+      set({ config, me, authError: null })
+      get().refresh()
+      get().loadCalendar()
+    } catch (e) {
+      set({ authError: friendlyError(e) })
+    }
+  },
+
+  /** The Atlassian session can't be refreshed (revoked or 90 days idle): back to sign-in. */
+  signedOut() {
+    if (!get().config) return
+    get().disconnect()
+    set({ authError: 'Your Atlassian sign-in expired. Sign in again.' })
   },
 
   async connect(site, email, token) {
@@ -199,6 +256,7 @@ export const useStore = create((set, get) => ({
       throw new Error(friendlyError(e))
     }
     const config = { site, email, token }
+    markSeen()
     LS.set('tl.config', config)
     LS.set('tl.me', me)
     api = a
@@ -208,6 +266,9 @@ export const useStore = create((set, get) => ({
   },
 
   disconnect() {
+    if (get().config?.mode === 'oauth') {
+      fetch('/api/auth/session', { method: 'DELETE', headers: { 'x-stint': '1' } }).catch(() => {})
+    }
     LS.del('tl.config')
     LS.del('tl.me')
     api = null
@@ -714,6 +775,15 @@ export const useStore = create((set, get) => ({
     if (seen && seen !== name) set({ sprintChange: { from: seen, to: name } })
     LS.set(P + 'seenSprint', name)
   },
+  dismissWhatsNew() {
+    if (!DEMO) markSeen()
+    set({ whatsNew: null })
+  },
+
+  showWhatsNew() {
+    set({ whatsNew: CHANGELOG.slice(0, 1) })
+  },
+
   dismissSprintChange() {
     set({ sprintChange: null })
   },

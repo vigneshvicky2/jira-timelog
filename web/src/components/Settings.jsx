@@ -53,14 +53,14 @@ export default function Settings({ onClose }) {
           <div className="avatar big">{(me?.displayName || '?').slice(0, 1)}</div>
           <div>
             <div className="strong">{me?.displayName || '—'}</div>
-            <div className="muted small">{config?.email} · {config?.site}</div>
+            <div className="muted small">{[config?.email, config?.site].filter(Boolean).join(' · ')}</div>
           </div>
           <button className={'ghost-btn danger' + (confirm ? ' solid' : '')} style={{ marginLeft: 'auto' }}
             onClick={() => {
               if (DEMO) { location.href = '/'; return }
               if (confirm) { disconnect(); onClose() } else setConfirm(true)
             }}>
-            <Icon name="logout" size={15} /> {DEMO ? 'Leave demo' : confirm ? 'Remove key?' : 'Disconnect'}
+            <Icon name="logout" size={15} /> {DEMO ? 'Leave demo' : confirm ? (config?.mode === 'oauth' ? 'Sign out?' : 'Remove key?') : config?.mode === 'oauth' ? 'Sign out' : 'Disconnect'}
           </button>
         </div>
       </section>
@@ -145,6 +145,9 @@ export default function Settings({ onClose }) {
             <div className="strong about-name">Stint <span className="muted small">v{__APP_VERSION__}</span></div>
             <div className="muted small">Built by Vignesh Kodiswaran</div>
           </div>
+          <button className="ghost-btn" style={{ marginLeft: 'auto' }} onClick={() => { onClose(); useStore.getState().showWhatsNew() }}>
+            <Icon name="sparkle" size={15} /> What's new
+          </button>
         </div>
         <a className="about-link" href="https://github.com/vigneshvicky2/jira-timelog/releases" target="_blank" rel="noreferrer">
           <Icon name="github" size={18} />

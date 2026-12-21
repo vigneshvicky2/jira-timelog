@@ -1,9 +1,19 @@
 // Local preview: serves dist/ and mounts the Vercel Functions in api/ the way vercel.json does.
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import * as jira from '../api/jira.js'
-import * as ics from '../api/ics.js'
+// Atlassian sign-in secrets for local runs live in web/.env.local (git-ignored); see README.
+if (existsSync('.env.local')) process.loadEnvFile('.env.local')
+
+const jira = await import('../api/jira.js')
+const ics = await import('../api/ics.js')
+const auth = {
+  login: await import('../api/auth/login.js'),
+  callback: await import('../api/auth/callback.js'),
+  session: await import('../api/auth/session.js'),
+  app: await import('../api/auth/app.js'),
+}
 
 const PORT = Number(process.env.PORT || 4173)
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' }
@@ -17,13 +27,17 @@ createServer(async (req, res) => {
       url.pathname = '/api/jira'
       handler = jira[req.method]
     } else if (url.pathname === '/api/ics') handler = ics[req.method]
+    else if (url.pathname.startsWith('/api/auth/')) handler = auth[url.pathname.slice('/api/auth/'.length)]?.[req.method]
     if (url.pathname.startsWith('/api/')) {
       if (!handler) return res.writeHead(405).end()
       const chunks = []
       for await (const c of req) chunks.push(c)
       const request = new Request(url, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined })
       const r = await handler(request)
-      res.writeHead(r.status, Object.fromEntries(r.headers))
+      const headers = Object.fromEntries(r.headers)
+      const cookies = r.headers.getSetCookie()
+      if (cookies.length) headers['set-cookie'] = cookies
+      res.writeHead(r.status, headers)
       return res.end(Buffer.from(await r.arrayBuffer()))
     }
     const file = join('dist', url.pathname === '/' ? 'index.html' : url.pathname)

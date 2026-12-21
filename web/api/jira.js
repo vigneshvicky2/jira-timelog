@@ -1,8 +1,14 @@
 // Vercel Function: relays Jira Cloud REST v3 calls for the Timelog web app.
 // Browsers can't call Jira directly (no CORS), so the page calls this same-origin endpoint.
-// Only https://<name>.atlassian.net/rest/api/3/* is reachable. Nothing is stored or logged;
-// the user's credentials pass through per request.
+// Only Jira REST v3 is reachable. Nothing is stored or logged.
+// Two ways in:
+//  - Atlassian sign-in (OAuth 3LO): header x-stint-auth: oauth. The token comes from the encrypted
+//    session cookie and the call goes to https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3/*.
+//    An expired access token answers 401 { error: 'expired' } so the page refreshes it once and retries.
+//  - Legacy API token: Basic auth header + x-jira-site, relayed to https://<name>.atlassian.net/rest/api/3/*.
 // vercel.json rewrites /api/jira/<path>?<query> to /api/jira?path=<path>&<query>.
+
+import { readSession } from './_lib/oauth.js'
 
 const SITE_RE = /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/i
 
@@ -11,17 +17,27 @@ const json = (obj, status) =>
 
 async function relay(request) {
   const url = new URL(request.url)
-  const site = (request.headers.get('x-jira-site') || '').trim().toLowerCase()
-  if (!SITE_RE.test(site)) return json({ errorMessages: ['Invalid Jira site. Use your-team.atlassian.net'] }, 400)
-  const auth = request.headers.get('authorization')
-  if (!auth || !auth.startsWith('Basic ')) return json({ errorMessages: ['Missing credentials'] }, 401)
-
   const path = (url.searchParams.get('path') || '').replace(/^\/+/, '')
   if (!path.startsWith('rest/api/3/') || path.includes('..')) return json({ errorMessages: ['Only Jira REST v3 is allowed'] }, 403)
   url.searchParams.delete('path')
   const query = url.searchParams.toString()
 
-  const upstream = await fetch(`https://${site}/${path}${query ? '?' + query : ''}`, {
+  let base, auth
+  if (request.headers.get('x-stint-auth') === 'oauth') {
+    const s = readSession(request)
+    if (!s) return json({ error: 'signed_out', errorMessages: ['Sign in with Atlassian again.'] }, 401)
+    if (s.exp < Date.now() + 30_000) return json({ error: 'expired', errorMessages: ['Session expired'] }, 401)
+    base = `https://api.atlassian.com/ex/jira/${s.cloudId}`
+    auth = `Bearer ${s.at}`
+  } else {
+    const site = (request.headers.get('x-jira-site') || '').trim().toLowerCase()
+    if (!SITE_RE.test(site)) return json({ errorMessages: ['Invalid Jira site. Use your-team.atlassian.net'] }, 400)
+    auth = request.headers.get('authorization')
+    if (!auth || !auth.startsWith('Basic ')) return json({ errorMessages: ['Missing credentials'] }, 401)
+    base = `https://${site}`
+  }
+
+  const upstream = await fetch(`${base}/${path}${query ? '?' + query : ''}`, {
     method: request.method,
     headers: {
       authorization: auth,

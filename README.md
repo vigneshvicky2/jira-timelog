@@ -27,6 +27,34 @@ Pick the days, tap time onto your sprint tickets and meetings, and send everythi
 - **Meetings above each day** from your Google Calendar's secret iCal link (or an Outlook ICS link). No Google sign-in is needed.
 - **Review panel** with **Log all**, leave in one click, Jira-wide search, browser reminders and a demo mode (`/?demo`).
 
+### What's new (release notes)
+
+After each update, people see a **What's new** sheet the first time they open the web app. It's also under *Settings → About → What's new*. To ship notes with a release:
+
+1. Bump `version` in `web/package.json`.
+2. Add an entry with the same version at the top of `web/src/lib/changelog.js`: a title plus a few short items, each with an icon.
+
+People who skipped several releases see up to three of them. Brand-new users don't get release notes on their first visit.
+
+### Atlassian sign-in (no API tokens)
+
+When the server has OAuth credentials, the web app shows **Sign in with Atlassian** instead of asking for an API token. People approve Stint on Atlassian's own consent screen and can revoke it under *Atlassian account → Connected apps*. The client secret stays on the server, and the session (access + refresh token) lives only in an encrypted, HttpOnly cookie: the page never sees a token and nothing is stored server-side.
+
+1. In the [Atlassian developer console](https://developer.atlassian.com/console/myapps/) create an **OAuth 2.0 integration**.
+2. **Permissions → Jira API**, add the classic scopes `read:jira-work`, `write:jira-work` and `read:jira-user`.
+3. **Authorization → OAuth 2.0 (3LO)**, set the callback URL to `http://localhost:4173/api/auth/callback` (add your deployed `https://<domain>/api/auth/callback` later).
+4. Put the values in `web/.env.local` (git-ignored), or in the Vercel project's environment variables:
+
+   ```sh
+   ATLASSIAN_CLIENT_ID=...
+   ATLASSIAN_CLIENT_SECRET=...
+   SESSION_SECRET=...   # any long random string, e.g. `openssl rand -hex 32`
+   ```
+
+5. `npm run serve` and open <http://localhost:4173>.
+
+While the app is still private to its owner in the developer console, only that Atlassian account can sign in. To let colleagues in, set **Distribution** to *Sharing* and have your Atlassian org admin approve it. Without these variables the app falls back to the old email + API token form.
+
 The browser can't call Jira directly, so two tiny Vercel Functions relay requests: `api/jira` reaches only `*.atlassian.net/rest/api/3/*`, and `api/ics` reaches only Google and Outlook calendar feeds. Nothing is stored server-side.
 
 ```sh

@@ -1,0 +1,43 @@
+// "What's new" release notes for the web app.
+//
+// HOW TO SHIP AN UPDATE: bump "version" in web/package.json and add an entry at the TOP of this
+// list with the same version. Everyone who opens Stint after the deploy sees the entries newer than
+// the last version they saw, once. Keep each item to one short, plain sentence a user cares about.
+// icon: any name from the Icon set in components/ui.jsx.
+
+export const CHANGELOG = [
+  {
+    version: '1.6.0',
+    date: '2026-12-21',
+    title: 'Sign in with Atlassian',
+    items: [
+      {
+        icon: 'person',
+        title: 'No more API tokens',
+        text: "New here? Sign in on Atlassian's own page. Already connected with an API key? Nothing changes for you.",
+      },
+      { icon: 'grip', title: 'Drag to reorder', text: 'Drag tickets into the order you work in. Stint remembers it.' },
+      { icon: 'alert', title: 'To Do guard', text: 'Time can’t go on tickets that are still To Do. Move them to In Progress first.' },
+      { icon: 'flag', title: 'Sprint countdown', text: 'See how many days are left in the sprint, and a small celebration when a new one starts.' },
+      { icon: 'sparkle', title: "What's new", text: 'Updates now show up right here, once, the first time you open Stint after them.' },
+    ],
+  },
+]
+
+/** -1, 0 or 1, comparing dotted versions numerically (1.10.0 > 1.9.2). */
+export function compareVersions(a, b) {
+  const x = String(a).split('.').map(Number)
+  const y = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0)
+    if (d) return d > 0 ? 1 : -1
+  }
+  return 0
+}
+
+/** Entries the person hasn't seen yet, newest first (at most 3, so a long gap stays readable). */
+export function unseenSince(seen, current) {
+  return CHANGELOG.filter(
+    (e) => compareVersions(e.version, current) <= 0 && (!seen || compareVersions(e.version, seen) > 0),
+  ).slice(0, seen ? 3 : 1)
+}
