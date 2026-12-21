@@ -53,8 +53,43 @@ class Store(context: Context) {
             else prefs.edit().putString("token", encrypt(v)).apply()
         }
 
+    // --- Atlassian sign-in (OAuth): access token and server handle, both Keystore-encrypted ---
+
+    /** "oauth" after Sign in with Atlassian; otherwise the API key ([token]) is used. */
+    val usesOAuth: Boolean get() = prefs.getString("authMode", null) == "oauth" && prefs.contains("oauthHandle")
+
+    var oauthAccess: String?
+        get() = secret("oauthAccess")
+        private set(v) = setSecret("oauthAccess", v)
+    var oauthHandle: String?
+        get() = secret("oauthHandle")
+        private set(v) = setSecret("oauthHandle", v)
+    val oauthExpiresAt: Long get() = prefs.getLong("oauthExp", 0L)
+    val cloudId: String get() = prefs.getString("cloudId", "") ?: ""
+
+    /** The PKCE verifier of a sign-in that's in progress in the browser. */
+    var pendingVerifier: String?
+        get() = secret("pkce")
+        set(v) = setSecret("pkce", v)
+
+    fun saveOAuth(s: AtlassianAuth.Session) {
+        oauthAccess = s.accessToken
+        oauthHandle = s.handle
+        prefs.edit().putLong("oauthExp", s.expiresAt).putString("cloudId", s.cloudId)
+            .putString("site", s.site).putString("authMode", "oauth").apply()
+    }
+
+    fun useApiKey() = prefs.edit().putString("authMode", "token").apply()
+
+    private fun secret(k: String) = prefs.getString(k, null)?.let { runCatching { decrypt(it) }.getOrNull() }
+    private fun setSecret(k: String, v: String?) {
+        if (v == null) prefs.edit().remove(k).apply() else prefs.edit().putString(k, encrypt(v)).apply()
+    }
+
     fun clearAccount() {
-        prefs.edit().remove("token").remove("accountId").remove("displayName").apply()
+        prefs.edit().remove("token").remove("accountId").remove("displayName")
+            .remove("authMode").remove("oauthAccess").remove("oauthHandle").remove("oauthExp")
+            .remove("cloudId").remove("pkce").apply()
     }
 
     // --- meeting title -> ticket memory ---

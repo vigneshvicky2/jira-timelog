@@ -43,6 +43,10 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
     val days: List<LocalDate> = (-27..3).map { today.plusDays(it.toLong()) }
 
     var configured by mutableStateOf(false); private set
+    /** True while the browser sign-in is being finished (code → session → profile). */
+    var signingIn by mutableStateOf(false); private set
+    var signInError by mutableStateOf<String?>(null); private set
+    val usesAtlassianSignIn get() = store.usesOAuth
     var displayName by mutableStateOf(""); private set
     var selected by mutableStateOf(setOf(today)); private set
     var worklogs by mutableStateOf<Map<LocalDate, List<Worklog>>>(emptyMap()); private set
@@ -137,8 +141,12 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
     val email get() = store.email
 
     init {
-        store.token?.let { token ->
-            api = JiraApi(store.site, store.email, token)
+        val restored = when {
+            store.usesOAuth -> JiraApi.oauth(store)
+            else -> store.token?.let { JiraApi(store.site, store.email, it) }
+        }
+        restored?.let { a ->
+            api = a
             displayName = store.displayName
             configured = true
             // Show the last known state straight away, then refresh quietly.
@@ -169,20 +177,61 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         if (token.isBlank()) return "Paste your Jira API key first."
         return try {
             val a = JiraApi(cleanSite, email.trim(), token.trim())
-            val (id, name) = a.myself()
+            val me = a.myself()
             store.site = cleanSite
             store.email = email.trim()
             store.token = token.trim()
-            store.accountId = id
-            store.displayName = name
+            store.useApiKey()
+            store.accountId = me.accountId
+            store.displayName = me.displayName
             api = a
-            displayName = name
+            displayName = me.displayName
             configured = true
             refresh()
             refreshCalendar()
             null
         } catch (e: Exception) {
             friendly(e)
+        }
+    }
+
+    /** The browser URL for Sign in with Atlassian; remembers the PKCE verifier for the way back. */
+    fun atlassianSignInUrl(): String {
+        signInError = null
+        val v = io.github.vigneshvicky2.timelog.data.AtlassianAuth.newVerifier()
+        store.pendingVerifier = v
+        return io.github.vigneshvicky2.timelog.data.AtlassianAuth.loginUrl(v)
+    }
+
+    /** Handles stint://auth?code=… (or ?error=…) from the browser after Atlassian's consent screen. */
+    fun finishAtlassianSignIn(uri: android.net.Uri) {
+        uri.getQueryParameter("error")?.let { signInError = it; return }
+        val code = uri.getQueryParameter("code") ?: return
+        val verifier = store.pendingVerifier ?: run { signInError = "Sign-in expired. Try again."; return }
+        if (signingIn) return
+        signingIn = true
+        signInError = null
+        viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { io.github.vigneshvicky2.timelog.data.AtlassianAuth.exchange(code, verifier) }
+                store.pendingVerifier = null
+                store.saveOAuth(session)
+                val a = JiraApi.oauth(store)
+                val me = a.myself()
+                store.email = me.email
+                store.accountId = me.accountId
+                store.displayName = me.displayName
+                api = a
+                displayName = me.displayName
+                configured = true
+                refresh()
+                refreshCalendar()
+            } catch (e: Exception) {
+                if (!configured) store.clearAccount()
+                signInError = friendly(e)
+            } finally {
+                signingIn = false
+            }
         }
     }
 

@@ -5,6 +5,14 @@ data class ChangelogEntry(val version: String, val title: String, val items: Lis
 
 val CHANGELOG = listOf(
     ChangelogEntry(
+        "1.6.0", "Sign in with Atlassian",
+        listOf(
+            "New: sign in on Atlassian's own page. No API key to create or paste.",
+            "Already connected with an API key? Nothing changes. Stint keeps working as before.",
+            "Settings shows how you're signed in.",
+        ),
+    ),
+    ChangelogEntry(
         "1.5.4", "Update alerts",
         listOf(
             "Stint now checks for updates in the background and sends a notification when a new version is out.",

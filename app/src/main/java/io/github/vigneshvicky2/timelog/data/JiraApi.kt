@@ -1,6 +1,5 @@
 package io.github.vigneshvicky2.timelog.data
 
-import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,13 +19,18 @@ import java.time.format.DateTimeFormatter
 
 class JiraException(val code: Int, message: String) : Exception(message)
 
-/** Minimal Jira Cloud REST v3 client (basic auth with email + API token). */
-class JiraApi(private val site: String, email: String, token: String) {
-    private val auth = "Basic " + Base64.encodeToString("$email:$token".toByteArray(), Base64.NO_WRAP)
+data class Me(val accountId: String, val displayName: String, val email: String)
 
-    suspend fun myself(): Pair<String, String> = io {
+/**
+ * Minimal Jira Cloud REST v3 client. [base] is https://<site> for an API key, or
+ * https://api.atlassian.com/ex/jira/<cloudId> after Sign in with Atlassian; [site] is used for links.
+ */
+class JiraApi(private val site: String, private val base: String, private val auth: JiraAuth) {
+    constructor(site: String, email: String, token: String) : this(site, "https://$site", BasicAuth(email, token))
+
+    suspend fun myself(): Me = io {
         val o = JSONObject(request("GET", "/rest/api/3/myself"))
-        o.getString("accountId") to o.optString("displayName")
+        Me(o.getString("accountId"), o.optString("displayName"), o.optString("emailAddress"))
     }
 
     suspend fun searchIssues(jql: String, limit: Int = 100): List<Issue> = io {
@@ -244,12 +248,20 @@ class JiraApi(private val site: String, email: String, token: String) {
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): String {
-        val conn = (URL("https://$site$path").openConnection() as HttpURLConnection).apply {
+    /** One call, retried once after a 401 if the credential could be refreshed. */
+    private fun request(method: String, path: String, body: JSONObject? = null): String = try {
+        requestOnce(method, path, body)
+    } catch (e: JiraException) {
+        if (e.code == 401 && auth.recover()) requestOnce(method, path, body) else throw e
+    }
+
+    private fun requestOnce(method: String, path: String, body: JSONObject?): String {
+        val header = auth.header()
+        val conn = (URL("$base$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
             readTimeout = 30_000
-            setRequestProperty("Authorization", auth)
+            setRequestProperty("Authorization", header)
             setRequestProperty("Accept", "application/json")
             if (body != null) {
                 doOutput = true
@@ -269,7 +281,7 @@ class JiraApi(private val site: String, email: String, token: String) {
     }
 
     private fun errorMessage(code: Int, text: String): String {
-        if (code == 401) return "That API key didn't work. Check it and try again."
+        if (code == 401) return auth.unauthorizedMessage
         if (code == 403) return "Jira says you don't have permission for this."
         if (code == 404) return "That ticket no longer exists, or you can't see it."
         if (code == 429) return "Jira is busy. Wait a moment and retry."
@@ -285,6 +297,10 @@ class JiraApi(private val site: String, email: String, token: String) {
     }
 
     companion object {
+        /** Client for an account signed in with Atlassian. */
+        fun oauth(store: Store) =
+            JiraApi(store.site, "https://api.atlassian.com/ex/jira/${store.cloudId}", OAuthSession(store))
+
         val STARTED: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ")
 
         private fun adf(text: String) = JSONObject()

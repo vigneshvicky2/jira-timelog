@@ -84,6 +84,7 @@ fun SetupScreen(vm: TimelogViewModel) {
     var email by rememberSaveable { mutableStateOf(vm.email) }
     var editAccount by remember { mutableStateOf(vm.site.isBlank() || vm.email.isBlank()) }
     var showToken by remember { mutableStateOf(false) }
+    var useKey by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val shake = remember { Animatable(0f) }
@@ -120,96 +121,144 @@ fun SetupScreen(vm: TimelogViewModel) {
             )
             Spacer(Modifier.height(36.dp))
 
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it; error = null },
-                label = { Text("Jira API key") },
-                leadingIcon = { Icon(Icons.Outlined.VpnKey, null) },
-                trailingIcon = {
-                    IconButton(onClick = { showToken = !showToken }) {
-                        Icon(if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show key")
-                    }
-                },
-                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                singleLine = true,
-                isError = error != null,
-                supportingText = error?.let { { Text(it) } },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .enter(3)
-                    .graphicsLayer { translationX = shake.value },
-            )
-
-            AnimatedVisibility(
-                visible = editAccount,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        site, { site = it; error = null }, label = { Text("Jira site") },
-                        placeholder = { Text("your-team.atlassian.net") },
-                        leadingIcon = { Icon(Icons.Outlined.Language, null) },
-                        singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        email, { email = it; error = null }, label = { Text("Atlassian email") },
-                        leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            if (site.isNotBlank() && email.isNotBlank()) TextButton(onClick = { editAccount = !editAccount }, modifier = Modifier.enter(4)) {
+            // Sign in with Atlassian: no API key to create or paste.
+            val err = vm.signInError
+            AnimatedVisibility(visible = err != null) {
                 Text(
-                    if (editAccount) "Done" else "$site · $email",
-                    style = MaterialTheme.typography.labelMedium,
+                    err.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                )
+            }
+            val signInPress = rememberPress(0.97f)
+            Button(
+                interactionSource = signInPress.source,
+                onClick = { uri.openUri(vm.atlassianSignInUrl()) },
+                enabled = !vm.signingIn,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().height(58.dp).enter(3).then(signInPress.modifier),
+            ) {
+                if (vm.signingIn) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = MaterialTheme.colorScheme.onPrimary)
+                else Text("Sign in with Atlassian", style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "You sign in on Atlassian's own page and choose what Stint may do. No API key needed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.enter(4),
+            )
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = { useKey = !useKey }, modifier = Modifier.enter(5)) {
+                Text(
+                    if (useKey) "Hide API key sign-in" else "Use an API key instead",
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(12.dp))
 
-            val connectPress = rememberPress(0.97f)
-            Button(
-                interactionSource = connectPress.source,
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        val err = vm.connect(token, site, email)
-                        busy = false
-                        if (err != null) {
-                            error = err
-                            shake.animateTo(0f, keyframes {
-                                durationMillis = 450
-                                -22f at 50
-                                22f at 110
-                                -16f at 170
-                                16f at 230
-                                -8f at 290
-                                0f at 450
-                            })
+            AnimatedVisibility(
+                visible = useKey,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = { token = it; error = null },
+                        label = { Text("Jira API key") },
+                        leadingIcon = { Icon(Icons.Outlined.VpnKey, null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showToken = !showToken }) {
+                                Icon(if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show key")
+                            }
+                        },
+                        visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        isError = error != null,
+                        supportingText = error?.let { { Text(it) } },
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .enter(3)
+                            .graphicsLayer { translationX = shake.value },
+                    )
+
+                    AnimatedVisibility(
+                        visible = editAccount,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                site, { site = it; error = null }, label = { Text("Jira site") },
+                                placeholder = { Text("your-team.atlassian.net") },
+                                leadingIcon = { Icon(Icons.Outlined.Language, null) },
+                                singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                email, { email = it; error = null }, label = { Text("Atlassian email") },
+                                leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
-                },
-                enabled = !busy,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth().height(58.dp).enter(5).then(connectPress.modifier),
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text("Connect to Jira", style = MaterialTheme.typography.titleMedium)
-            }
-            Spacer(Modifier.height(8.dp))
-            TextButton(
-                onClick = { uri.openUri("https://id.atlassian.com/manage-profile/security/api-tokens") },
-                modifier = Modifier.enter(6),
-            ) {
-                Icon(Icons.Outlined.OpenInNew, null, Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("Create an API key")
+                    if (site.isNotBlank() && email.isNotBlank()) TextButton(onClick = { editAccount = !editAccount }, modifier = Modifier.enter(4)) {
+                        Text(
+                            if (editAccount) "Done" else "$site · $email",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+
+                    val connectPress = rememberPress(0.97f)
+                    Button(
+                        interactionSource = connectPress.source,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                val err = vm.connect(token, site, email)
+                                busy = false
+                                if (err != null) {
+                                    error = err
+                                    shake.animateTo(0f, keyframes {
+                                        durationMillis = 450
+                                        -22f at 50
+                                        22f at 110
+                                        -16f at 170
+                                        16f at 230
+                                        -8f at 290
+                                        0f at 450
+                                    })
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth().height(58.dp).enter(5).then(connectPress.modifier),
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        else Text("Connect to Jira", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = { uri.openUri("https://id.atlassian.com/manage-profile/security/api-tokens") },
+                        modifier = Modifier.enter(6),
+                    ) {
+                        Icon(Icons.Outlined.OpenInNew, null, Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Create an API key")
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
             BuiltBy(Modifier.enter(7))

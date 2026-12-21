@@ -1137,8 +1137,13 @@ private fun SettingsDialog(vm: TimelogViewModel, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SettingsSection("Account")
-                Text(vm.email, style = MaterialTheme.typography.bodyMedium)
+                if (vm.email.isNotBlank()) Text(vm.email, style = MaterialTheme.typography.bodyMedium)
                 Text(vm.site, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (vm.usesAtlassianSignIn) "Signed in with Atlassian" else "Connected with an API key",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Calendar: " + when (vm.calendarStatus) {

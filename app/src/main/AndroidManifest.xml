@@ -33,6 +33,13 @@
                 <action android:name="io.github.vigneshvicky2.timelog.OPEN_UPDATE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- Back from "Sign in with Atlassian" in the browser -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="stint" android:host="auth" />
+            </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 

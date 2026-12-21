@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
         if (quickLaunch && savedInstanceState == null) handleLog(vmMain)
         io.github.vigneshvicky2.timelog.update.UpdateNotifier.schedule(this)
         if (intent?.action == io.github.vigneshvicky2.timelog.update.UpdateNotifier.ACTION_UPDATE && savedInstanceState == null) handleUpdate(intent)
+        if (savedInstanceState == null) handleAuth(intent, vmMain)
         setContent {
             TimelogTheme {
                 val vm: TimelogViewModel = viewModel()
@@ -70,6 +71,16 @@ class MainActivity : ComponentActivity() {
             handleLog(androidx.lifecycle.ViewModelProvider(this)[TimelogViewModel::class.java])
         }
         if (intent.action == io.github.vigneshvicky2.timelog.update.UpdateNotifier.ACTION_UPDATE) handleUpdate(intent)
+        handleAuth(intent, androidx.lifecycle.ViewModelProvider(this)[TimelogViewModel::class.java])
+    }
+
+    /** Back from Sign in with Atlassian in the browser: stint://auth?code=… */
+    private fun handleAuth(intent: android.content.Intent?, vm: TimelogViewModel) {
+        val data = intent?.data ?: return
+        if (intent.action != android.content.Intent.ACTION_VIEW) return
+        if (data.scheme != io.github.vigneshvicky2.timelog.data.AtlassianAuth.SCHEME || data.host != "auth") return
+        vm.finishAtlassianSignIn(data)
+        intent.data = null // don't replay it on rotation
     }
 
     /** Opened from the "update available" notification: show the update prompt (and download on "Update now"). */
