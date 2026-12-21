@@ -203,6 +203,11 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         return io.github.vigneshvicky2.timelog.data.AtlassianAuth.loginUrl(v)
     }
 
+    fun signInFailed(message: String) {
+        store.pendingVerifier = null
+        signInError = message
+    }
+
     /** Handles stint://auth?code=… (or ?error=…) from the browser after Atlassian's consent screen. */
     fun finishAtlassianSignIn(uri: android.net.Uri) {
         uri.getQueryParameter("error")?.let { signInError = it; return }

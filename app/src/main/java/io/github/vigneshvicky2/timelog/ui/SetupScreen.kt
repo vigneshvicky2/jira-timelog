@@ -135,7 +135,11 @@ fun SetupScreen(vm: TimelogViewModel) {
             val signInPress = rememberPress(0.97f)
             Button(
                 interactionSource = signInPress.source,
-                onClick = { uri.openUri(vm.atlassianSignInUrl()) },
+                onClick = {
+                    // openUri throws when no browser can open the link
+                    runCatching { uri.openUri(vm.atlassianSignInUrl()) }
+                        .onFailure { vm.signInFailed("No web browser found. Install one to sign in with Atlassian.") }
+                },
                 enabled = !vm.signingIn,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth().height(58.dp).enter(3).then(signInPress.modifier),
