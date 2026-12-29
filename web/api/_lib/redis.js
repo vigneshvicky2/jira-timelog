@@ -1,8 +1,10 @@
 // Sprint poker rooms in Upstash Redis over its REST API (Vercel → Storage → Upstash for Redis sets
 // the variables). Rooms delete themselves a day after they were last used.
 
-const URL_ = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL
-const TOKEN = () => process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN
+// Vercel lets you put a prefix on the names when connecting the store (e.g. STINY_KV_REST_API_URL)
+const named = (name) => process.env[name] || process.env[Object.keys(process.env).find((k) => k.endsWith('_' + name))]
+const URL_ = () => named('KV_REST_API_URL') || process.env.UPSTASH_REDIS_REST_URL
+const TOKEN = () => named('KV_REST_API_TOKEN') || process.env.UPSTASH_REDIS_REST_TOKEN
 const TTL = 60 * 60 * 24
 
 export const redisEnabled = () => !!(URL_() && TOKEN())

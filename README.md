@@ -33,7 +33,7 @@ Planning poker at `/poker` (or press <kbd>P</kbd> on the timesheet). The host op
 
 Rooms need a small Redis store, because Vercel's functions don't share memory:
 
-1. In the Vercel project, open **Storage** and add **Upstash for Redis**. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` (`UPSTASH_REDIS_REST_URL` / `_TOKEN` also work).
+1. In the Vercel project, open **Storage** and add **Upstash for Redis**. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` (with or without a prefix; `UPSTASH_REDIS_REST_URL` / `_TOKEN` also work).
 2. Redeploy.
 
 Without it, `/poker` says it isn't set up and the rest of Stint works as before. `npm run serve` keeps rooms in memory. A room holds the players' names, votes, and ticket keys and titles, and deletes itself 24 hours after it was last used. Jira credentials never go there. The rules live in `web/api/_lib/poker.js`.
