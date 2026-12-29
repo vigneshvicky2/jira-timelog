@@ -7,6 +7,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.1',
+    date: '2026-12-29',
+    title: 'A livelier poker table',
+    items: [
+      { icon: 'sparkle', title: 'Six ways to celebrate', text: 'When everyone picks the same card, the table celebrates in a different way each time.' },
+      { icon: 'cards', title: 'You decide when to reveal', text: 'Cards stay face down until someone presses Reveal cards. Once everyone has voted, anyone can.' },
+      { icon: 'person', title: 'Most voted first', text: 'Results show the most voted card. The host can switch to the average.' },
+    ],
+  },
+  {
     version: '1.7.0',
     date: '2026-12-29',
     title: 'Sprint poker',

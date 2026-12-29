@@ -2,7 +2,13 @@ import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DECKS, THROWS } from '../../../api/_lib/poker.js'
 import { Icon, Popover } from '../ui.jsx'
+import { TableParty } from './Party.jsx'
 import { CardBack, Face, flipGap, flipTime } from './parts.jsx'
+
+const LAP = 28
+
+/** Back to its own place, when a celebration is cut short by the next round. */
+const settle = (el) => animate(el, { x: 0, y: 0, rotate: 0, scale: 1 }, { duration: 0.25 })
 
 /** Seats spread around the table, clockwise, with you at the bottom. */
 function seatsAround(players, me, { w, h }) {
@@ -14,15 +20,21 @@ function seatsAround(players, me, { w, h }) {
   return new Map(order.map((p, i) => {
     const a = Math.PI / 2 + (i / order.length) * Math.PI * 2
     // slightly squared-off ellipse, so side seats don't bunch up
-    const ux = Math.sign(Math.cos(a)) * Math.abs(Math.cos(a)) ** 0.8, uy = Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** 0.8
+    const ring = (b) => [Math.sign(Math.cos(b)) * Math.abs(Math.cos(b)) ** 0.8, Math.sign(Math.sin(b)) * Math.abs(Math.sin(b)) ** 0.8]
+    const [ux, uy] = ring(a)
+    // once round the table and back to this seat, as offsets from it
+    const lap = Array.from({ length: LAP + 1 }, (_, k) => {
+      const [x, y] = ring(a + (k / LAP) * Math.PI * 2)
+      return [rx * (x - ux), ry * (y - uy)]
+    })
     return [p.id, {
-      i, x: cx + rx * ux, y: cy + ry * uy, above: uy < -0.3,
+      i, x: cx + rx * ux, y: cy + ry * uy, above: uy < -0.3, lap,
       card: { x: cx + (rx - (small ? 58 : 112)) * ux, y: cy + (ry - (small ? 66 : 84)) * uy, tilt: ((i * 37) % 11) - 5 },
     }]
   }))
 }
 
-export default function Table({ view, phase, summary, onThrow, onHit, children }) {
+export default function Table({ view, phase, summary, party, onThrow, onHit, children }) {
   const ref = useRef(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   useLayoutEffect(() => {
@@ -60,14 +72,13 @@ export default function Table({ view, phase, summary, onThrow, onHit, children }
   const order = phase === 'revealed'
     ? seated.filter((p) => p.voted).sort((a, b) => cards.indexOf(a.value) - cards.indexOf(b.value)).map((p) => p.id) : []
   const gap = flipGap(order.length)
-  const agreed = phase === 'revealed' && !!summary?.consensus
   const center = { x: size.w / 2, y: size.h / 2 }
   const ready = size.w > 0
 
   return (
     <div className="pk-stage" ref={ref}>
       <div className={'pk-table' + (phase === 'countdown' ? ' tense' : '')} />
-      {agreed && <Burst key={view.round} delay={flipTime(order.length)} />}
+      {party && <TableParty key={view.round} name={party} />}
       <div className="pk-center">{children}</div>
 
       {ready && (
@@ -82,6 +93,7 @@ export default function Table({ view, phase, summary, onThrow, onHit, children }
                 animate={{ x: s.card.x, y: s.card.y, scale: 1, rotate: s.card.tilt, opacity: 1 }}
                 exit={{ x: center.x, y: center.y, scale: 0.5, rotate: 200, opacity: 0, transition: { duration: 0.35, delay: s.i * 0.03, ease: [0.5, 0, 0.8, 0.4] } }}
                 transition={{ type: 'spring', stiffness: 200, damping: 21 }}>
+                <Act party={party} i={order.indexOf(p.id)} n={order.length} dx={center.x - s.card.x} dy={center.y - s.card.y} tilt={s.card.tilt}>
                 <motion.div className="pk-flip" initial={{ rotateY: up ? 180 : 0 }}
                   animate={phase === 'countdown' ? { rotateY: 0, x: [0, -1.5, 1.5, 0], y: -4 } : up ? { rotateY: 180, x: 0, y: [-4, -38, 0], scale: [1, 1.35, 1] } : { rotateY: 0, x: 0, y: 0, scale: 1 }}
                   transition={phase === 'countdown' ? { x: { repeat: Infinity, duration: 0.16 } }
@@ -89,6 +101,7 @@ export default function Table({ view, phase, summary, onThrow, onHit, children }
                   <CardBack />
                   <div className="pk-face">{up ? p.value : ''}</div>
                 </motion.div>
+                </Act>
               </motion.div>
             )
           })}
@@ -99,7 +112,7 @@ export default function Table({ view, phase, summary, onThrow, onHit, children }
         <AnimatePresence>
           {seated.map((p) => (
             <Seat key={p.id} p={p} seat={seats.get(p.id)} me={p.id === view.me} host={p.id === view.host} hit={hits[p.id]} revealed={phase === 'revealed'} thinking={phase === 'voting' && !p.voted && p.online}
-              nudge={view.nudge?.to.includes(p.id) && !p.voted ? view.nudge.id : null} cheer={agreed ? flipTime(order.length) + seats.get(p.id).i * 0.07 : null}
+              nudge={view.nudge?.to.includes(p.id) && !p.voted ? view.nudge.id : null} party={party}
               note={flagged(summary?.low, p.id) ? 'Lowest' : flagged(summary?.high, p.id) ? 'Highest' : null} delay={flipTime(order.length)}
               onAim={(rect) => setAim({ player: p, rect })} />
           ))}
@@ -122,7 +135,29 @@ export default function Table({ view, phase, summary, onThrow, onHit, children }
   )
 }
 
-function Seat({ p, seat, me, host, hit, note, delay, revealed, thinking, nudge, cheer, onAim }) {
+/** A card's part in the celebration: with 'stack', all cards pile up in the middle, slam down and fly home. */
+function Act({ party, i, n, dx, dy, tilt, children }) {
+  const ref = useRef(null)
+  const still = useReducedMotion()
+  useEffect(() => {
+    const el = ref.current
+    if (still || !party || !el) return
+    const c = party === 'stack'
+      ? animate(el, {
+          x: [0, dx, dx, dx, dx, 0], y: [0, dy - 14, dy - 60, dy, dy, 0],
+          rotate: [0, 360 - tilt, 360 - tilt, 360 - tilt + (i - (n - 1) / 2) * 13, 360 - tilt + (i - (n - 1) / 2) * 13, 720], scale: [1, 1.5, 2.1, 1.7, 1.7, 1],
+        }, { duration: 3.4, delay: i * 0.05, times: [0, 0.24, 0.38, 0.44, 0.72, 1], ease: ['easeInOut', 'easeOut', 'easeIn', 'linear', 'easeInOut'] })
+      : party === 'disco'
+        ? animate(el, { y: [0, -8, 0], rotate: [0, i % 2 ? 9 : -9, 0] }, { duration: 0.45, delay: 0.5, repeat: 10 })
+        : party === 'lap'
+          ? animate(el, { rotate: [0, 360], scale: [1, 1.15, 1] }, { duration: 0.8, delay: i * 0.12, repeat: 2, repeatDelay: 0.3 })
+          : null
+    return () => { c?.stop(); settle(el) }
+  }, [party, still])
+  return <div className="pk-act" ref={ref}>{children}</div>
+}
+
+function Seat({ p, seat, me, host, hit, note, delay, revealed, thinking, nudge, party, onAim }) {
   const body = useRef(null)
   const still = useReducedMotion()
   useEffect(() => {
@@ -132,14 +167,24 @@ function Seat({ p, seat, me, host, hit, note, delay, revealed, thinking, nudge, 
       : animate(body.current, { x: [0, -9, 7, -4, 0], rotate: [0, -12, 9, -4, 0] }, { duration: 0.45 })
     return () => c.stop()
   }, [hit, still])
-  // a team that agrees does the wave; someone being reminded jumps in their seat
+  // being reminded: a jump in the seat
   useEffect(() => {
-    if (still || !body.current || (cheer == null && !nudge)) return
-    const c = cheer != null
-      ? animate(body.current, { y: [0, -30, 0] }, { duration: 0.5, delay: cheer, repeat: 2, repeatDelay: 0.35, ease: ['easeOut', 'easeIn'] })
-      : animate(body.current, { y: [0, -16, 0, -9, 0], rotate: [0, -10, 10, -6, 0] }, { duration: 0.8 })
-    return () => c.stop()
-  }, [cheer, nudge, still])
+    if (still || !body.current || !nudge) return
+    const c = animate(body.current, { y: [0, -16, 0, -9, 0], rotate: [0, -10, 10, -6, 0] }, { duration: 0.8 })
+    const el = body.current
+    return () => { c.stop(); settle(el) }
+  }, [nudge, still])
+  // everyone agreed: run a lap, dance, or do the wave
+  useEffect(() => {
+    if (still || !body.current || !party) return
+    const el = body.current
+    const c = party === 'lap'
+      ? animate(el, { x: seat.lap.map((q) => q[0]), y: seat.lap.map((q, k) => q[1] - (k % 2 && k < LAP ? 13 : 0)), rotate: seat.lap.map((_, k) => (k === 0 || k === LAP ? 0 : k % 2 ? 9 : -9)) }, { duration: 3.6, ease: 'linear' })
+      : party === 'disco'
+        ? animate(el, { x: [0, -11, 0, 11, 0], y: [0, -9, 0, -9, 0], rotate: [0, -16, 0, 16, 0] }, { duration: 0.9, repeat: 5, delay: 0.5, ease: 'easeInOut' })
+        : animate(el, { y: [0, -30, 0] }, { duration: 0.5, delay: (party === 'stack' ? 1.55 : 0) + seat.i * 0.07, repeat: 2, repeatDelay: 0.35, ease: ['easeOut', 'easeIn'] })
+    return () => { c.stop(); settle(el) }
+  }, [party, still])
   return (
     <motion.div className={'pk-seat' + (seat.above ? ' above' : '') + (p.online ? '' : ' away')}
       initial={{ x: seat.x, y: seat.y, scale: 0, opacity: 0 }} animate={{ x: seat.x, y: seat.y, scale: 1, opacity: 1 }} exit={{ scale: 0, opacity: 0 }}
@@ -181,22 +226,6 @@ const Stain = () => (
     <circle cx="6" cy="38" r="3" /><circle cx="42" cy="8" r="2.500" />
   </motion.svg>
 )
-
-/** Tally strokes thrown out from the middle of the table when everyone agrees. */
-function Burst({ delay }) {
-  return (
-    <div className="pk-burst" aria-hidden="true">
-      {Array.from({ length: 25 }, (_, i) => {
-        const a = (i / 25) * Math.PI * 2
-        const far = 170 + ((i * 53) % 90)
-        return (
-          <motion.i key={i} className={i % 5 === 4 ? 'slash' : ''} initial={{ x: 0, y: 0, rotate: (a * 180) / Math.PI + 90, scaleY: 0.2, opacity: 0 }}
-            animate={{ x: Math.cos(a) * far * 1.5, y: Math.sin(a) * far * 0.75, scaleY: [0.2, 1.3, 0.3], opacity: [0, 1, 0] }} transition={{ duration: 0.9, delay, ease: 'easeOut' }} />
-        )
-      })}
-    </div>
-  )
-}
 
 function Splat({ kind }) {
   return (

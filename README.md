@@ -29,7 +29,7 @@ Pick the days, tap time onto your sprint tickets and meetings, and send everythi
 
 ### Sprint poker
 
-Planning poker at `/poker` (or press <kbd>P</kbd> on the timesheet). The host opens a room, adds tickets from the current or upcoming sprints (or types them), and shares the link. Teammates join with a name; they don't need Stint or a Jira account. Cards stay hidden on the server until a shared countdown ends. People who haven't voted can be reminded with a button, and are reminded automatically 30 seconds after the first vote (the host can turn that off). The host can save the agreed number to the ticket's story points field in Jira. Try it alone with simulated teammates at `/poker?demo`.
+Planning poker at `/poker` (or press <kbd>P</kbd> on the timesheet). The host opens a room, adds tickets from the current or upcoming sprints (or types them), and shares the link. Teammates join with a name; they don't need Stint or a Jira account. Cards stay hidden on the server until someone reveals them (anyone once everyone has voted, the host at any time) and a shared countdown ends. The result is the most voted card; the host can switch the room to the average. People who haven't voted can be reminded with a button, and are reminded automatically 30 seconds after the first vote (the host can turn that off). The host can save the agreed number to the ticket's story points field in Jira. Try it alone with simulated teammates at `/poker?demo`.
 
 Rooms need a small Redis store, because Vercel's functions don't share memory:
 

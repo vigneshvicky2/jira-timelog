@@ -52,7 +52,6 @@ export default function Queue({ view, isHost, act, open, onClose }) {
                 {Object.entries(DECKS).map(([id, d]) => <option key={id} value={id}>{d.name}</option>)}
               </select>
             </label>
-            <label><input type="checkbox" checked={view.auto} onChange={(e) => act('settings', { auto: e.target.checked })} /> Reveal when everyone has voted</label>
             <label><input type="checkbox" checked={view.remind !== false} onChange={(e) => act('settings', { remind: e.target.checked })} /> Remind people after 30 seconds</label>
           </div>
         )}

@@ -8,6 +8,7 @@ import { LS, useStore } from '../../store.js'
 import IssuePeek from '../IssuePeek.jsx'
 import { Icon, KeyChip, Spinner } from '../ui.jsx'
 import Queue, { nextTicket } from './Queue.jsx'
+import { PARTIES, ScreenParty } from './Party.jsx'
 import Table from './Table.jsx'
 import { PoweredBy, TallyMarks, flipTime } from './parts.jsx'
 
@@ -40,14 +41,6 @@ export default function Room() {
   const waiting = voters.filter((p) => !p.voted)
   const voted = voters.length - waiting.length
   const summary = useMemo(() => (view.revealed ? summarize(view.players, view.deck) : null), [view.revealed, view.players, view.deck])
-
-  // the host's page turns the cards over once the last vote is in
-  const everyone = phase === 'voting' && voters.length > 1 && !waiting.length
-  useEffect(() => {
-    if (!everyone || !isHost || !view.auto) return
-    const t = setTimeout(() => act('reveal'), 900)
-    return () => clearTimeout(t)
-  }, [everyone, isHost, view.auto, view.round])
 
   // 30 seconds after the first vote the host's page reminds whoever is left, once a round
   const remind = isHost && view.remind !== false && phase === 'voting' && voted > 0 && waiting.length > 0 && !view.nudge
@@ -93,6 +86,7 @@ export default function Room() {
 
   // celebrate only a reveal we watched happen, not one found on opening the page
   const watched = useRef(null)
+  const [party, setParty] = useState(null)
   useEffect(() => {
     if (phase !== 'revealed') {
       watched.current = view.round
@@ -103,10 +97,15 @@ export default function Room() {
     play('reveal')
     if (!summary?.consensus) return
     const t = setTimeout(() => {
-      useStore.setState((s) => ({ celebrate: s.celebrate + 1 }))
+      const name = PARTIES[(view.party ?? view.round) % PARTIES.length]
+      setParty(name)
+      if (name === 'burst') useStore.setState((s) => ({ celebrate: s.celebrate + 1 }))
       play('agree')
     }, flipTime(voters.length) * 1000)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      setParty(null)
+    }
   }, [phase, view.round])
   useEffect(() => {
     if (voted && phase === 'voting') play('card')
@@ -158,12 +157,13 @@ export default function Room() {
           </AnimatePresence>
         </div>
 
-        <Table view={view} phase={phase} summary={summary} onThrow={(kind, to) => act('fling', { kind, to })} onHit={() => play('hit')}>
+        <Table view={view} phase={phase} summary={summary} party={party} onThrow={(kind, to) => act('fling', { kind, to })} onHit={() => play('hit')}>
           <Center {...{ view, phase, summary, voters, waiting, voted, isHost, host }} onTick={() => play('tick')} />
         </Table>
 
         <Dock {...{ view, phase, summary, me, isHost, ticket, connected, nudged, nudgeText }} />
       </main>
+      {party && <ScreenParty key={view.round} name={party} value={summary?.suggestion} />}
       <AnimatePresence>{peek && <IssuePeek key={peek.key} issue={peek} />}</AnimatePresence>
     </motion.div>
   )
@@ -185,7 +185,7 @@ function Center({ view, phase, summary, voters, waiting, voted, isHost, host, on
             {!voted ? 'Pick your card' : waiting.length ? (waiting.length > 3 ? `Waiting for ${waiting.length} people` : `Waiting for ${names(waiting.map((p) => (p.id === view.me ? 'you' : p.name)))}`) : 'Everyone has voted'}
           </p>
           <div className="pk-c-actions">
-            {isHost && voted > 0 && <motion.button className="btn small pk-reveal" whileTap={{ scale: 0.95 }} onClick={() => act('reveal')}>Reveal cards</motion.button>}
+            {voted > 0 && (isHost || !waiting.length) && <motion.button className={'btn small pk-reveal' + (waiting.length ? '' : ' ready')} whileTap={{ scale: 0.95 }} onClick={() => act('reveal')}>Reveal cards</motion.button>}
             {voted > 0 && left.length > 0 && (isHost || mine) && (
               <motion.button className="btn small pk-remind" disabled={recent} whileTap={{ scale: 0.95 }} onClick={() => act('nudge')} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
                 <Icon name={recent ? 'check' : 'bell'} size={15} /> {recent ? 'Reminded' : left.length === 1 ? `Remind ${left[0].name}` : `Remind ${left.length} people`}
@@ -205,8 +205,13 @@ function Center({ view, phase, summary, voters, waiting, voted, isHost, host, on
         <motion.div key="r" className="pk-c" initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ opacity: 0 }} transition={{ ...pop, delay: flipTime(voters.length) }}>
           {summary ? (
             <>
-              <strong className={'pk-big' + (summary.consensus ? ' agreed' : '')}>{summary.suggestion}</strong>
-              <p>{summary.consensus ? 'Everyone agrees' : summary.average != null ? `Average ${+summary.average.toFixed(1)}` : 'Middle of the votes'}</p>
+              <motion.strong key={byAverage(view, summary) ? 'average' : 'most'} className={'pk-big' + (summary.consensus ? ' agreed' : '')} initial={{ rotateX: 90 }} animate={{ rotateX: 0 }} transition={pop}>
+                {byAverage(view, summary) ? +summary.average.toFixed(1) : summary.suggestion}
+              </motion.strong>
+              <p>{summary.consensus ? 'Everyone agrees'
+                : byAverage(view, summary) ? `Average of ${summary.count} votes`
+                  : summary.most.length > 1 ? `Tie between ${names(summary.most)}`
+                    : `Most voted, ${summary.votes} of ${summary.count}`}</p>
             </>
           ) : <p>No estimates this round</p>}
         </motion.div>
@@ -214,6 +219,9 @@ function Center({ view, phase, summary, voters, waiting, voted, isHost, host, on
     </AnimatePresence>
   )
 }
+
+/** The room shows the most voted card unless the host switched to the average. */
+const byAverage = (view, summary) => view.show === 'average' && !summary.consensus && summary.average != null
 
 /** True until the last reminder is old enough to send another. */
 function useRecent(nudge, skew) {
@@ -320,7 +328,9 @@ function HandCard({ c, i, mid, on, locked, nudge, onPick }) {
 
 function Results({ view, summary, isHost, ticket, connected }) {
   const { cards } = DECKS[view.deck]
-  const [choice, setChoice] = useState(ticket?.final ?? summary?.suggestion ?? null)
+  // follows the switch between most voted and average until the host picks a card
+  const [picked, setChoice] = useState(ticket?.final ?? null)
+  const choice = picked ?? (summary ? (byAverage(view, summary) ? summary.nearest : summary.suggestion) : null)
   const [saving, setSaving] = useState(false)
   const nameOf = (id) => (id === view.me ? 'you' : view.players.find((p) => p.id === id)?.name)
   const base = flipTime(view.players.filter((p) => p.voted).length)
@@ -356,6 +366,18 @@ function Results({ view, summary, isHost, ticket, connected }) {
         ))}
       </ul>
       <div className="pk-decide">
+        {isHost && !summary.consensus && summary.average != null && summary.count > 1 && (
+          <div className="pk-show" role="group" aria-label="Show the result as">
+            {[['most', 'Most voted'], ['average', 'Average']].map(([id, label]) => {
+              const on = (view.show || 'most') === id
+              return (
+                <button key={id} aria-pressed={on} className={on ? 'on' : ''} onClick={() => act('settings', { show: id })}>
+                  {on && <motion.i layoutId="pk-show" transition={{ type: 'spring', stiffness: 420, damping: 32 }} />}<span>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         {talk.length > 0 && !ticket?.final && (
           <p>Talk it through: {talk.map((g) => `${names(g.ids.map(nameOf))} said ${g.value}`).join(', ')}.</p>
         )}

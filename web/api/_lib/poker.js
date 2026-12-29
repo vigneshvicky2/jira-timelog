@@ -4,7 +4,7 @@
 //
 // A room is one hash, with one field per thing that changes on its own, so people voting at the
 // same moment never overwrite each other:
-//   meta        { host, deck, round, revealAt, current, auto, remind }   written by the host only
+//   meta        { host, deck, round, revealAt, current, remind, show, party }   written by the host only
 //   queue       [{ id, key, summary, points, final }]            written by the host only
 //   p:<id>      { name, color, secret, watching, joined }
 //   s:<id>      last time we heard from them
@@ -67,23 +67,22 @@ export function summarize(votes, deckId) {
   const groups = cards
     .map((value) => ({ value, ids: real.filter((x) => x.value === value).map((x) => x.id) }))
     .filter((g) => g.ids.length)
-  const most = [...groups].sort((a, b) => b.ids.length - a.ids.length)[0]
+  const top = Math.max(...groups.map((g) => g.ids.length))
+  const most = groups.filter((g) => g.ids.length === top).map((g) => g.value)
   const nums = real.map((x) => numeric(x.value))
   const average = nums.every((n) => n != null) ? nums.reduce((a, b) => a + b, 0) / nums.length : null
-  let suggestion
-  if (most.ids.length * 2 > real.length) suggestion = most.value
-  else if (average != null) {
-    // nearest card to the average; a tie goes to the bigger one
-    suggestion = cards.filter((c) => numeric(c) != null)
-      .reduce((best, c) => (Math.abs(numeric(c) - average) <= Math.abs(numeric(best) - average) ? c : best))
-  } else {
-    const sorted = real.map((x) => cards.indexOf(x.value)).sort((a, b) => a - b)
-    suggestion = cards[sorted[Math.floor(sorted.length / 2)]]
-  }
+  // the card closest to the average, or to the middle vote when cards aren't numbers; the bigger one if two are as close
+  const sorted = real.map((x) => cards.indexOf(x.value)).sort((a, b) => a - b)
+  const middle = sorted[Math.floor(sorted.length / 2)]
+  const away = (c) => (average != null ? Math.abs(numeric(c) - average) : Math.abs(cards.indexOf(c) - middle))
+  const closest = (list) => list.reduce((best, c) => (away(c) <= away(best) ? c : best))
   // who should explain their card: the lowest and highest votes, unless that is what most people said
   const outlier = (g) => (groups.length > 1 && g.ids.length * 2 <= real.length ? g : null)
   return {
-    groups, average, suggestion, count: real.length, consensus: groups.length === 1 && real.length > 1,
+    groups, average, count: real.length,
+    /** the most voted cards (several when tied), the one to suggest, and the card to suggest when going by average */
+    most, votes: top, suggestion: closest(most), nearest: average != null ? closest(cards.filter((c) => numeric(c) != null)) : null,
+    consensus: groups.length === 1 && real.length > 1,
     low: outlier(groups[0]), high: outlier(groups.at(-1)),
   }
 }
@@ -115,7 +114,8 @@ export function createRooms(store) {
       })
     const events = Object.keys(h).filter((k) => k.startsWith('e:')).flatMap((k) => h[k].map((e) => ({ ...e, from: k.slice(2) })))
       .filter((e) => now - e.t < 15_000).sort((a, b) => a.t - b.t)
-    return { code, now, me, ...meta, revealed, queue: h.queue || [], players, events, nudge: h.nudge?.round === meta.round ? h.nudge : null }
+    // the count of agreements would give the result away during the countdown
+    return { code, now, me, ...meta, party: revealed ? meta.party || 0 : null, revealed, queue: h.queue || [], players, events, nudge: h.nudge?.round === meta.round ? h.nudge : null }
   }
 
   const newPlayer = (h, name, now, watching) => {
@@ -142,7 +142,7 @@ export function createRooms(store) {
     return { id: random(6), key, summary, points: Number.isFinite(t.points) ? t.points : null, final: null }
   }
 
-  const HOST_ONLY = new Set(['reveal', 'revote', 'select', 'add', 'removeTicket', 'accept', 'settings'])
+  const HOST_ONLY = new Set(['revote', 'select', 'add', 'removeTicket', 'accept', 'settings'])
 
   /** Each returns the fields to write. */
   const actions = {
@@ -153,10 +153,17 @@ export function createRooms(store) {
       if (value !== null && !DECKS[meta.deck].cards.includes(value)) throw bad('That card is not in this deck.')
       return { ['v:' + me]: { r: meta.round, v: value } }
     },
+    /** Anyone can turn the cards over once everyone has voted; only the host can do it sooner. */
     reveal(h, me, _, now) {
       if (h.meta.revealAt) return {}
-      if (!playersOf(h).some((p) => h['v:' + p.id]?.r === h.meta.round && h['v:' + p.id].v)) throw bad('Nobody has voted yet.')
-      return { meta: { ...h.meta, revealAt: now + COUNTDOWN } }
+      const voted = (p) => h['v:' + p.id]?.r === h.meta.round && !!h['v:' + p.id].v
+      const players = playersOf(h)
+      if (!players.some(voted)) throw bad('Nobody has voted yet.')
+      if (h.meta.host !== me && players.some((p) => !p.watching && now - p.seen < AWAY_MS && !voted(p))) {
+        throw new PokerError(403, 'too_early', 'Not everyone has voted yet. Only the host can reveal early.')
+      }
+      const agreed = summarize(players.filter(voted).map((p) => ({ id: p.id, value: h['v:' + p.id].v })), h.meta.deck)?.consensus
+      return { meta: { ...h.meta, revealAt: now + COUNTDOWN, party: (h.meta.party || 0) + (agreed ? 1 : 0) } }
     },
     revote: (h) => ({ meta: { ...h.meta, round: h.meta.round + 1, revealAt: null } }),
     select(h, me, { ticket }) {
@@ -185,10 +192,10 @@ export function createRooms(store) {
       if (!meta.current) throw bad('No ticket is on the table.')
       return { queue: (h.queue || []).map((t) => (t.id === meta.current ? { ...t, final: value } : t)) }
     },
-    settings(h, me, { deck, auto, remind }) {
+    settings(h, me, { deck, remind, show }) {
       const meta = { ...h.meta }
       if (typeof remind === 'boolean') meta.remind = remind
-      if (typeof auto === 'boolean') meta.auto = auto
+      if (show === 'most' || show === 'average') meta.show = show
       if (deck !== undefined && deck !== meta.deck) {
         if (!Object.hasOwn(DECKS, deck)) throw bad('Unknown deck.')
         Object.assign(meta, { deck, round: meta.round + 1, revealAt: null })
@@ -225,7 +232,7 @@ export function createRooms(store) {
       if (!Object.hasOwn(DECKS, deck)) throw bad('Unknown deck.')
       const code = random(10)
       const p = newPlayer({}, name, now)
-      const h = { meta: { host: p.id, deck, round: 1, revealAt: null, current: null, auto: true, remind: true }, queue: [], ...p.fields(p.secret) }
+      const h = { meta: { host: p.id, deck, round: 1, revealAt: null, current: null, remind: true, party: crypto.getRandomValues(new Uint8Array(1))[0] }, queue: [], ...p.fields(p.secret) }
       await store.write(code, h)
       return { id: p.id, secret: p.secret, view: view(code, h, p.id, now) }
     },
