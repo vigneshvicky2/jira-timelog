@@ -3,6 +3,7 @@ import { TARGET, fmt } from '../lib/time.js'
 import { useShallow } from 'zustand/react/shallow'
 import { DEMO, loggedOn, pendingOn, useStore } from '../store.js'
 import { Count, Icon } from './ui.jsx'
+import { navigate } from '../lib/route.js'
 import { ended, shortLeft, workdaysLeft } from '../lib/sprint.js'
 
 export default function Header({ onSettings, onToggleReview, reviewCount }) {
@@ -56,6 +57,9 @@ export default function Header({ onSettings, onToggleReview, reviewCount }) {
       </div>
 
       <div className="top-actions">
+        <motion.button className="poker-link" title="Sprint poker (P)" aria-label="Sprint poker" whileTap={{ scale: 0.95 }} onClick={() => navigate('/poker')}>
+          <Icon name="cards" /> <span>Sprint poker</span>
+        </motion.button>
         <motion.button className={'icon-btn' + (loading ? ' spinning' : '')} title="Refresh (R)" aria-label="Refresh" whileTap={{ scale: 0.9 }}
           onClick={() => { refresh(); loadCalendar() }}>
           <Icon name="refresh" />

@@ -609,6 +609,12 @@ export const useStore = create((set, get) => ({
   setTicketOrder(keys) {
     set((s) => ({ ticketOrder: [...keys, ...s.ticketOrder.filter((k) => !keys.includes(k))].slice(0, 300) }))
   },
+  /** Tickets to estimate in sprint poker, from the same projects as the user's sprint tickets. */
+  pokerIssues(scope) {
+    if (!api) return Promise.reject(new Error('Connect Stint to Jira to load tickets.'))
+    return api.pokerIssues(scope, [...new Set(get().sprintIssues.map((i) => i.key.split('-')[0]))])
+  },
+  savePoints: (key, value) => (api ? api.savePoints(key, value) : Promise.reject(new Error('Connect Stint to Jira to save estimates.'))),
   searchAll: (q) => (api ? api.searchAll(q) : Promise.resolve([])),
 
   // ---------- submit ----------

@@ -7,6 +7,18 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.0',
+    date: '2026-12-29',
+    title: 'Sprint poker',
+    items: [
+      { icon: 'cards', title: 'Estimate together', text: 'Open a room, share the link, and turn all the cards over at once. Teammates join with just a name.' },
+      { icon: 'bolt', title: 'Straight from your sprint', text: 'Pull in tickets from this sprint or the next ones, and save the agreed points back to Jira.' },
+      { icon: 'person', title: 'Hear both sides', text: 'After each reveal, Stint points out the lowest and highest votes so you know who to ask.' },
+      { icon: 'bell', title: 'Vote reminders', text: 'Someone still thinking? Remind them with one tap. Stint also does it by itself after 30 seconds.' },
+      { icon: 'sparkle', title: 'Tomatoes included', text: 'Click a teammate at the table to throw something at them.' },
+    ],
+  },
+  {
     version: '1.6.0',
     date: '2026-12-21',
     title: 'Sign in with Atlassian',

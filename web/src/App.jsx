@@ -1,5 +1,6 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
+import Poker from './components/poker/Poker.jsx'
 import Header from './components/Header.jsx'
 import IssuePeek from './components/IssuePeek.jsx'
 import ReviewPanel from './components/ReviewPanel.jsx'
@@ -14,20 +15,23 @@ import Timesheet from './components/Timesheet.jsx'
 import { Confetti, Icon, Spinner, Toasts } from './components/ui.jsx'
 import { reminderFor } from './lib/messages.js'
 import { fmt, iso, isWeekend } from './lib/time.js'
+import { navigate, usePath } from './lib/route.js'
 import { LS, lastFiredKey, useStore } from './store.js'
 
 export default function App() {
   const connected = useStore((s) => !!s.config)
+  // teammates open a poker room from its link without signing in to Stint
+  const poker = usePath().match(/^\/poker(?:\/([^/]*))?\/?$/)
   useEffect(() => {
     useStore.getState().init()
   }, [])
   useReminders()
   return (
     <MotionConfig reducedMotion="user">
-      <AnimatePresence mode="wait">{connected ? <Main key="main" /> : <Setup key="setup" />}</AnimatePresence>
+      <AnimatePresence mode="wait">{poker ? <Poker key="poker" code={poker[1] || null} /> : connected ? <Main key="main" /> : <Setup key="setup" />}</AnimatePresence>
       <Toasts />
-      <SprintChange />
-      {connected && <WhatsNew />}
+      {!poker && <SprintChange />}
+      {connected && !poker && <WhatsNew />}
       <Confetti />
       <Splash />
     </MotionConfig>
@@ -53,6 +57,8 @@ function Main() {
       } else if (!typing && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'r' && !document.querySelector('.popover, .modal')) {
         useStore.getState().refresh()
         useStore.getState().loadCalendar()
+      } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p' && !document.querySelector('.popover, .modal')) {
+        navigate('/poker')
       }
     }
     window.addEventListener('keydown', onKey)

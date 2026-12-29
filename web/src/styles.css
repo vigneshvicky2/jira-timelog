@@ -144,6 +144,7 @@ kbd {
 }
 .chip:hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background: var(--primary-weak); }
 .chip.on { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.chip.on:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, white); }
 .chip.accent { background: var(--tertiary); color: #fff; border-color: transparent; }
 .chip.accent:hover:not(:disabled) { background: color-mix(in srgb, var(--tertiary) 85%, black); }
 

@@ -8,6 +8,7 @@ if (existsSync('.env.local')) process.loadEnvFile('.env.local')
 
 const jira = await import('../api/jira.js')
 const ics = await import('../api/ics.js')
+const poker = await import('../api/poker.js')
 const auth = {
   login: await import('../api/auth/login.js'),
   callback: await import('../api/auth/callback.js'),
@@ -27,6 +28,7 @@ createServer(async (req, res) => {
       url.pathname = '/api/jira'
       handler = jira[req.method]
     } else if (url.pathname === '/api/ics') handler = ics[req.method]
+    else if (url.pathname === '/api/poker') handler = poker[req.method]
     else if (url.pathname.startsWith('/api/auth/')) handler = auth[url.pathname.slice('/api/auth/'.length)]?.[req.method]
     if (url.pathname.startsWith('/api/')) {
       if (!handler) return res.writeHead(405).end()

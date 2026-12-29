@@ -17,6 +17,7 @@ const GROUPS = [
   ['Everywhere', [
     [['Ctrl', 'Enter'], 'Log all pending entries'],
     [['R'], 'Refresh from Jira'],
+    [['P'], 'Open sprint poker'],
     [['?'], 'Show this sheet'],
     [['Esc'], 'Close a popup'],
   ]],

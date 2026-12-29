@@ -19,6 +19,8 @@ async function relay(request) {
   const url = new URL(request.url)
   const path = (url.searchParams.get('path') || '').replace(/^\/+/, '')
   if (!path.startsWith('rest/api/3/') || path.includes('..')) return json({ errorMessages: ['Only Jira REST v3 is allowed'] }, 403)
+  // PUT only edits a ticket's own fields (saving a story point estimate from sprint poker)
+  if (request.method === 'PUT' && !/^rest\/api\/3\/issue\/[A-Za-z0-9_-]+$/.test(path)) return json({ errorMessages: ['Not allowed'] }, 403)
   url.searchParams.delete('path')
   const query = url.searchParams.toString()
 
@@ -45,7 +47,7 @@ async function relay(request) {
       'content-type': 'application/json',
       'x-atlassian-token': 'no-check',
     },
-    body: request.method === 'POST' ? await request.text() : undefined,
+    body: request.method === 'POST' || request.method === 'PUT' ? await request.text() : undefined,
     redirect: 'manual',
   })
   // 204/205/304 must have no body: passing one (even empty) makes Response() throw, which turned
@@ -59,4 +61,5 @@ async function relay(request) {
 
 export const GET = relay
 export const POST = relay
+export const PUT = relay
 export const DELETE = relay

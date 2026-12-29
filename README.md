@@ -27,6 +27,17 @@ Pick the days, tap time onto your sprint tickets and meetings, and send everythi
 - **Meetings above each day** from your Google Calendar's secret iCal link (or an Outlook ICS link). No Google sign-in is needed.
 - **Review panel** with **Log all**, leave in one click, Jira-wide search, browser reminders and a demo mode (`/?demo`).
 
+### Sprint poker
+
+Planning poker at `/poker` (or press <kbd>P</kbd> on the timesheet). The host opens a room, adds tickets from the current or upcoming sprints (or types them), and shares the link. Teammates join with a name; they don't need Stint or a Jira account. Cards stay hidden on the server until a shared countdown ends. People who haven't voted can be reminded with a button, and are reminded automatically 30 seconds after the first vote (the host can turn that off). The host can save the agreed number to the ticket's story points field in Jira. Try it alone with simulated teammates at `/poker?demo`.
+
+Rooms need a small Redis store, because Vercel's functions don't share memory:
+
+1. In the Vercel project, open **Storage** and add **Upstash for Redis**. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` (`UPSTASH_REDIS_REST_URL` / `_TOKEN` also work).
+2. Redeploy.
+
+Without it, `/poker` says it isn't set up and the rest of Stint works as before. `npm run serve` keeps rooms in memory. A room holds the players' names, votes, and ticket keys and titles, and deletes itself 24 hours after it was last used. Jira credentials never go there. The rules live in `web/api/_lib/poker.js`.
+
 ### What's new (release notes)
 
 After each update, people see a **What's new** sheet the first time they open the web app. It's also under *Settings → About → What's new*. To ship notes with a release:
@@ -55,7 +66,7 @@ When the server has OAuth credentials, the web app shows **Sign in with Atlassia
 
 While the app is still private to its owner in the developer console, only that Atlassian account can sign in. To let colleagues in, set **Distribution** to *Sharing* and have your Atlassian org admin approve it. Without these variables the app falls back to the old email + API token form.
 
-The browser can't call Jira directly, so two tiny Vercel Functions relay requests: `api/jira` reaches only `*.atlassian.net/rest/api/3/*`, and `api/ics` reaches only Google and Outlook calendar feeds. Nothing is stored server-side.
+The browser can't call Jira directly, so two tiny Vercel Functions relay requests: `api/jira` reaches only `*.atlassian.net/rest/api/3/*`, and `api/ics` reaches only Google and Outlook calendar feeds. Neither stores anything. Sprint poker rooms are the one exception: see above.
 
 ```sh
 cd web

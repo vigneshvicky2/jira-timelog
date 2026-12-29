@@ -89,7 +89,35 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
     return sprintField
   }
 
+  const isPoints = (f) => f.schema?.custom === 'com.pyxis.greenhopper.jira:jsw-story-points' || /^story points?( estimate)?$/i.test(f.name || '')
+  let pointsFields
+  async function findPointsFields() {
+    pointsFields ??= (await request('GET', 'rest/api/3/field')).filter(isPoints).map((f) => f.id)
+    return pointsFields
+  }
+
   return {
+    /** Unfinished tickets to estimate: the open or the upcoming sprints of [projects], in board order. */
+    async pokerIssues(scope, projects) {
+      const fields = await findPointsFields().catch(() => [])
+      const where = projects.length ? `project in (${projects.map((p) => `"${p}"`).join(',')}) AND ` : ''
+      const issues = await search(
+        `${where}sprint in ${scope === 'next' ? 'futureSprints()' : 'openSprints()'} AND statusCategory != Done AND issuetype not in subTaskIssueTypes() ORDER BY Rank ASC`,
+        ['summary', ...fields],
+        60,
+      )
+      return issues.map((o) => ({ ...toIssue(o), points: fields.map((f) => o.fields?.[f]).find((v) => typeof v === 'number') ?? null }))
+    },
+
+    /** Writes the story points field that this ticket's own edit screen offers. */
+    async savePoints(key, value) {
+      const meta = await request('GET', `rest/api/3/issue/${key}/editmeta`)
+      const fields = Object.entries(meta.fields || {}).filter(([, f]) => isPoints(f))
+      const hit = fields.find(([, f]) => /^story points$/i.test(f.name)) || fields[0]
+      if (!hit) throw new JiraError(400, `${key} has no story points field you can edit.`)
+      await request('PUT', `rest/api/3/issue/${key}`, { fields: { [hit[0]]: value } })
+    },
+
     async myself() {
       const me = await request('GET', 'rest/api/3/myself')
       return { accountId: me.accountId, displayName: me.displayName, email: me.emailAddress || '' }

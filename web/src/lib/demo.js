@@ -78,6 +78,21 @@ export function createDemoJira() {
       await wait(250)
       return ISSUES.map((i) => ({ ...i, sprintInfo: SPRINT_INFO }))
     },
+    async pokerIssues(scope) {
+      await wait(350)
+      return scope === 'next'
+        ? [
+            { key: 'WEB-241', summary: 'Let people pay with a saved card', points: null },
+            { key: 'WEB-243', summary: 'Show delivery date before checkout', points: null },
+            { key: 'WEB-247', summary: 'Email a receipt after every order', points: 3 },
+            { key: 'WEB-250', summary: 'Retry failed card payments overnight', points: null },
+            { key: 'WEB-252', summary: 'Remove the old promo code service', points: null },
+          ]
+        : ISSUES.map((i) => ({ key: i.key, summary: i.summary, points: null }))
+    },
+    async savePoints() {
+      await wait(500)
+    },
     async timeOff() {
       return TIME_OFF
     },
