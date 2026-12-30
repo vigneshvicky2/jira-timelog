@@ -4,6 +4,8 @@ import { loadCalendars, meetingsBetween } from './lib/ics.js'
 import { createJira, friendlyError, todoBlocked } from './lib/jira.js'
 import { CHANGELOG, unseenSince } from './lib/changelog.js'
 import { progressOf } from './lib/progress.js'
+import { outcomeUnknown } from './lib/sent.js'
+import { stackStarts } from './lib/stack.js'
 import { TARGET, addDays, addMonths, fmt, fromIso, isWeekend, monthStart, todayIso } from './lib/time.js'
 
 const LS = {
@@ -48,6 +50,8 @@ const knownCategory = (s, issue) =>
 export const isTodoBlocked = (s, issue) => issue.key !== s.timeOff?.key && knownCategory(s, issue) === 'new'
 /** Worklogs removed in the UI whose Jira delete is waiting out the Undo window. */
 const pendingDeletes = new Map()
+/** Deletes sent while the tab was closing; checked on the next visit in case they didn't get through. */
+const CLOSING_DELETES = P + 'closingDeletes'
 let nextId = Date.now()
 const norm = (t) => t.toLowerCase().trim().replace(/\s+/g, ' ')
 const STEP = 15 * 60
@@ -208,6 +212,7 @@ export const useStore = create((set, get) => ({
         return
       }
     }
+    await get().finishDeletes()
     get().refresh()
     get().loadCalendar()
   },
@@ -491,7 +496,7 @@ export const useStore = create((set, get) => ({
     set((st) => ({
       drafts: [
         ...st.drafts.filter((x) => !(targets.includes(x.date) && !x.meetingKey)),
-        ...targets.flatMap((d) => src.map((x) => ({ ...x, id: nextId++, date: d, error: null }))),
+        ...targets.flatMap((d) => src.map((x) => ({ ...x, id: nextId++, date: d, error: null, attempt: null }))),
       ],
     }))
     get().toast(`Copied ${src.length} ticket${src.length === 1 ? '' : 's'} to ${targets.length} more day${targets.length === 1 ? '' : 's'}`)
@@ -618,17 +623,39 @@ export const useStore = create((set, get) => ({
   searchAll: (q) => (api ? api.searchAll(q) : Promise.resolve([])),
 
   // ---------- submit ----------
+  /** Gives the ticket drafts on [dates] start times that follow each other. */
+  placeDrafts(dates) {
+    const s = get()
+    const starts = new Map([...new Set(dates)].flatMap((day) => [...stackStarts(s.drafts.filter((x) => x.date === day), s.worklogs[day])]))
+    set({ drafts: s.drafts.map((x) => (starts.has(x.id) && starts.get(x.id) !== x.start ? { ...x, start: starts.get(x.id) } : x)) })
+  },
+
+  /** Sends one draft, keeping its "attempt" on the draft (and on disk) until the outcome is known. */
+  sendDraft(d) {
+    const s = get()
+    return api.addWorklog(d, {
+      allowTodo: d.issue.key === s.timeOff?.key,
+      accountId: s.me?.accountId,
+      known: (s.worklogs[d.date] || []).filter((w) => w.key === d.issue.key).map((w) => w.id),
+      onAttempt: (attempt) => set((st) => ({ drafts: st.drafts.map((x) => (x.id === d.id ? { ...x, attempt } : x)) })),
+    })
+  },
+
   async submitAll() {
-    const { drafts, submitting } = get()
-    if (!api || submitting || !drafts.length) return
-    const batch = [...drafts].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))
+    const { submitting, retrying } = get()
+    // an entry being retried on its own is already on its way
+    const waiting = get().drafts.filter((d) => !retrying[d.id])
+    if (!api || submitting || !waiting.length) return
+    get().placeDrafts(waiting.map((d) => d.date))
+    const ready = get().drafts.filter((d) => !retrying[d.id])
+    const batch = ready.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))
     set({ submitting: true, progress: 0, submitDone: 0, submitTotal: batch.length })
     let ok = 0
     let total = 0
     for (let i = 0; i < batch.length; i++) {
       const d = batch[i]
       try {
-        await api.addWorklog(d, { allowTodo: d.issue.key === get().timeOff?.key })
+        await get().sendDraft(d)
         ok++
         total += d.seconds
         set((s) => ({ drafts: s.drafts.filter((x) => x.id !== d.id) }))
@@ -649,11 +676,13 @@ export const useStore = create((set, get) => ({
 
   /** Sends one draft again (the Retry button on a failed entry). */
   async submitOne(id) {
+    const date = get().drafts.find((x) => x.id === id)?.date
+    if (!api || !date || get().retrying[id] || get().submitting) return
+    get().placeDrafts([date])
     const d = get().drafts.find((x) => x.id === id)
-    if (!api || !d || get().retrying[id] || get().submitting) return
     set((s) => ({ retrying: { ...s.retrying, [id]: true } }))
     try {
-      await api.addWorklog(d, { allowTodo: d.issue.key === get().timeOff?.key })
+      await get().sendDraft(d)
       set((s) => ({ drafts: s.drafts.filter((x) => x.id !== id) }))
       get().afterLogged([d])
       get().toast(`Logged ${fmt(d.seconds)} on ${d.issue.key}`, 'success')
@@ -700,7 +729,7 @@ export const useStore = create((set, get) => ({
     }
     set(remove)
     const timer = setTimeout(commit, 5000)
-    pendingDeletes.set(w.id, { timer, commit })
+    pendingDeletes.set(w.id, { timer, commit, w })
     get().toast(`Deleted ${fmt(w.seconds)} from ${w.key}`, 'info', {
       duration: 5000,
       action: {
@@ -712,6 +741,24 @@ export const useStore = create((set, get) => ({
         },
       },
     })
+  },
+
+  /** Finishes deletes that were waiting out their Undo when the tab closed, if they didn't get through. */
+  async finishDeletes() {
+    const site = get().config?.site
+    const left = []
+    for (const w of LS.get(CLOSING_DELETES, [])) {
+      if (w.site !== site) continue
+      try {
+        await api.deleteWorklog(w.key, w.id)
+      } catch (e) {
+        if (e.status === 404) continue // already deleted
+        if (outcomeUnknown(e)) left.push(w)
+        else get().toast(`Couldn't delete ${fmt(w.seconds)} on ${w.key}. ${friendlyError(e)}`, 'error')
+      }
+    }
+    if (left.length) LS.set(CLOSING_DELETES, left)
+    else LS.del(CLOSING_DELETES)
   },
 
   /** Explains why time can't go on a To Do ticket and offers to move it to In Progress. */
@@ -805,7 +852,12 @@ export const useStore = create((set, get) => ({
 // a pending delete still goes through if the tab is closed during the Undo window
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    for (const { timer, commit } of [...pendingDeletes.values()]) {
+    const waiting = [...pendingDeletes.values()]
+    const site = useStore.getState().config?.site
+    if (waiting.length && !DEMO) {
+      LS.set(CLOSING_DELETES, [...LS.get(CLOSING_DELETES, []), ...waiting.map(({ w }) => ({ site, key: w.key, id: w.id, seconds: w.seconds }))])
+    }
+    for (const { timer, commit } of waiting) {
       clearTimeout(timer)
       commit()
     }

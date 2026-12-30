@@ -1,5 +1,6 @@
-import { addDays, fromIso, jiraStarted, parseStarted } from './time.js'
+import { addDays, fmt, fromIso, jiraStarted, parseStarted } from './time.js'
 import { TRACKING_FIELDS, trackingOf } from './progress.js'
+import { attemptOf, findSent, outcomeUnknown, sameEntry } from './sent.js'
 
 export class JiraError extends Error {
   constructor(status, message) {
@@ -34,21 +35,23 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
         'content-type': 'application/json',
       }
   let sprintField
+  /** Ids of worklogs this client created, so they are never mistaken for a lost one. */
+  const created = new Set()
 
-  async function send(method, path, body) {
+  async function send(method, path, body, opts) {
     try {
-      return await fetch(`/api/jira/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined })
+      return await fetch(`/api/jira/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, ...opts })
     } catch {
       throw new JiraError(0, OFFLINE)
     }
   }
 
-  async function request(method, path, body) {
-    let res = await send(method, path, body)
+  async function request(method, path, body, opts) {
+    let res = await send(method, path, body, opts)
     let text = await res.text()
     if (oauth && res.status === 401) {
       if (errorCode(text) === 'expired' && (await refreshSession())) {
-        res = await send(method, path, body)
+        res = await send(method, path, body, opts)
         text = await res.text()
       }
       if (res.status === 401) {
@@ -74,6 +77,18 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
       next = !res.isLast && res.nextPageToken ? res.nextPageToken : undefined
     } while (next && out.length < limit)
     return out
+  }
+
+  /** The user's worklogs on [key] that start within the minute around [date] [start]. */
+  async function worklogsAt(key, date, start, accountId) {
+    const t = Date.parse(jiraStarted(date, start).replace(/(\d\d)$/, ':$1'))
+    const res = await request('GET', `rest/api/3/issue/${key}/worklog?startedAfter=${t - 60000}&startedBefore=${t + 60000}&maxResults=5000`)
+    return (res.worklogs || [])
+      .filter((w) => w.author?.accountId === accountId)
+      .map((w) => {
+        const at = parseStarted(w.started)
+        return { id: w.id, date: at.date, start: at.time, seconds: w.timeSpentSeconds, comment: adfText(w.comment), created: w.created }
+      })
   }
 
   const toIssue = (o, sprint) => ({ key: o.key, summary: o.fields?.summary || '', ...(sprint ? { sprint } : {}) })
@@ -244,8 +259,24 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
       return out.filter((i) => !seen.has(i.key) && seen.add(i.key))
     },
 
-    /** Refuses tickets that are still To Do (checked live, so stale drafts can't slip through). */
-    async addWorklog(d, { allowTodo = false } = {}) {
+    /**
+     * Refuses tickets that are still To Do (checked live, so stale drafts can't slip through).
+     * If an earlier try ended without an answer (d.attempt), looks for its worklog first and doesn't
+     * send it again. onAttempt(attempt | null) lets the caller save that state with the draft.
+     */
+    async addWorklog(d, { allowTodo = false, accountId, known = [], onAttempt } = {}) {
+      if (d.attempt) {
+        const a = d.attempt
+        const logs = await worklogsAt(a.key, a.date, a.start, accountId).catch((e) => {
+          if (e.status === 404) return [] // the ticket is gone, so there is nothing to find
+          throw e
+        })
+        const hit = findSent(a, logs)
+        if (hit) created.add(hit.id)
+        if (hit && sameEntry(a, d)) return
+        onAttempt?.(null)
+        if (hit) throw new JiraError(409, `Jira already saved ${fmt(a.seconds)} on ${a.key} from your last try. Retry to log this one as well, or remove it.`)
+      }
       if (!allowTodo) {
         const o = await request('GET', `rest/api/3/issue/${d.issue.key}?fields=status`)
         const st = o.fields?.status
@@ -253,11 +284,19 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
       }
       const body = { timeSpentSeconds: d.seconds, started: jiraStarted(d.date, d.start) }
       if (d.comment?.trim()) body.comment = adf(d.comment)
-      await request('POST', `rest/api/3/issue/${d.issue.key}/worklog`, body)
+      onAttempt?.(attemptOf(d, [...new Set([...known, ...created])]))
+      try {
+        const w = await request('POST', `rest/api/3/issue/${d.issue.key}/worklog`, body)
+        if (w?.id) created.add(w.id)
+      } catch (e) {
+        if (!outcomeUnknown(e)) onAttempt?.(null) // Jira answered no: nothing was saved
+        throw e
+      }
     },
 
+    /** keepalive: the browser finishes the request even if the tab is closed. */
     async deleteWorklog(key, id) {
-      await request('DELETE', `rest/api/3/issue/${key}/worklog/${id}`)
+      await request('DELETE', `rest/api/3/issue/${key}/worklog/${id}`, undefined, { keepalive: true })
     },
 
     /** Moves a ticket to the first transition that lands in an "In Progress" category status. */

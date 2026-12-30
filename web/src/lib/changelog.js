@@ -7,6 +7,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.2',
+    date: '2026-12-30',
+    title: 'Safer logging',
+    items: [
+      { icon: 'check', title: 'No double entries', text: 'If the connection drops while logging, Retry first checks whether Jira already saved the entry.' },
+      { icon: 'clock', title: 'Tidy start times', text: 'Tickets on the same day now follow each other from 10:00 instead of all starting then.' },
+      { icon: 'trash', title: 'Deletes that stick', text: 'Closing the tab right after deleting an entry no longer brings it back.' },
+    ],
+  },
+  {
     version: '1.7.1',
     date: '2026-12-29',
     title: 'A livelier poker table',
