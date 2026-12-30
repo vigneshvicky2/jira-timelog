@@ -114,7 +114,22 @@ class Cache(context: Context) {
         private fun draftJson(d: Draft) = JSONObject()
             .put("id", d.id).put("date", d.date.toString()).put("issue", issueJson(d.issue))
             .put("seconds", d.seconds).put("start", d.start.toString()).put("comment", d.comment)
-            .apply { d.meetingKey?.let { put("meetingKey", it) }; d.error?.let { put("error", it) } }
+            .put("autoStart", d.autoStart)
+            .apply { d.meetingKey?.let { put("meetingKey", it) }; d.error?.let { put("error", it) }; d.attempt?.let { put("attempt", attemptJson(it)) } }
+
+        private fun attemptJson(a: Attempt) = JSONObject()
+            .put("at", a.at.toString()).put("key", a.key).put("date", a.date.toString()).put("start", a.start.toString())
+            .put("seconds", a.seconds).put("comment", a.comment).put("known", JSONArray(a.known.toList()))
+
+        private fun attempt(o: JSONObject) = Attempt(
+            at = java.time.Instant.parse(o.getString("at")),
+            key = o.getString("key"),
+            date = LocalDate.parse(o.getString("date")),
+            start = LocalTime.parse(o.getString("start")),
+            seconds = o.getLong("seconds"),
+            comment = o.optString("comment"),
+            known = o.getJSONArray("known").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() },
+        )
 
         private fun draft(o: JSONObject) = Draft(
             id = o.getLong("id"),
@@ -125,6 +140,8 @@ class Cache(context: Context) {
             comment = o.optString("comment"),
             meetingKey = o.optString("meetingKey").ifBlank { null },
             error = o.optString("error").ifBlank { null },
+            attempt = o.optJSONObject("attempt")?.let { attempt(it) },
+            autoStart = o.optBoolean("autoStart"),
         )
 
         private fun worklogJson(w: Worklog) = JSONObject()

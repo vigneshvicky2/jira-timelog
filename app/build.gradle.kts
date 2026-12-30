@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.vigneshvicky2.timelog"
         minSdk = 31
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.6.0"
+        versionCode = 13
+        versionName = "1.6.1"
     }
 
     signingConfigs {
@@ -69,4 +69,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517") // the real one; Android's is a stub in unit tests
 }

@@ -18,6 +18,7 @@ import io.github.vigneshvicky2.timelog.data.JiraException
 import io.github.vigneshvicky2.timelog.data.Meeting
 import io.github.vigneshvicky2.timelog.data.Store
 import io.github.vigneshvicky2.timelog.data.Worklog
+import io.github.vigneshvicky2.timelog.data.stackStarts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -392,17 +393,31 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
                 added++
             }
         }
+        placeDrafts(dates)
         return added
     }
 
     fun updateDraft(d: Draft) {
         val i = drafts.indexOfFirst { it.id == d.id }
-        if (i >= 0) drafts[i] = d.copy(error = null)
+        if (i < 0) return
+        drafts[i] = d.copy(error = null, autoStart = d.autoStart && d.start == drafts[i].start)
+        placeDrafts(listOf(d.date))
+    }
+
+    /** Gives the entries on [dates] start times that follow each other, unless the user chose one. */
+    private fun placeDrafts(dates: Collection<LocalDate>) = dates.toSet().forEach { day ->
+        val starts = stackStarts(drafts.filter { it.date == day }, logsOn(day))
+        drafts.indices.forEach { i ->
+            val start = starts[drafts[i].id]
+            if (start != null && start != drafts[i].start) drafts[i] = drafts[i].copy(start = start)
+        }
     }
 
     fun removeDraft(id: Long) {
-        drafts.firstOrNull { it.id == id }?.meetingKey?.let { dismissedMeetings += it }
-        drafts.removeAll { it.id == id }
+        val d = drafts.firstOrNull { it.id == id } ?: return
+        d.meetingKey?.let { dismissedMeetings += it }
+        drafts.remove(d)
+        placeDrafts(listOf(d.date))
     }
 
     /** Meetings the user removed or already sent this session, so auto-add leaves them alone. */
@@ -471,8 +486,9 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         when {
             seconds <= 0 -> if (i >= 0) drafts.removeAt(i)
             i >= 0 -> drafts[i] = drafts[i].copy(seconds = seconds, error = null)
-            else -> drafts += Draft(nextId++, d, issue, seconds, LocalTime.of(10, 0), "", null)
+            else -> drafts += Draft(nextId++, d, issue, seconds, LocalTime.of(10, 0), "", null, autoStart = true)
         }
+        placeDrafts(listOf(d))
     }
 
     fun setTicketComment(d: LocalDate, key: String, text: String) {
@@ -486,8 +502,9 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         val targets = selected.filter { it != from }
         targets.forEach { d ->
             drafts.removeAll { it.date == d && it.meetingKey == null }
-            src.forEach { s -> drafts += s.copy(id = nextId++, date = d, error = null) }
+            src.forEach { s -> drafts += s.copy(id = nextId++, date = d, error = null, attempt = null) }
         }
+        placeDrafts(targets)
         messages.tryEmit("Copied ${src.size} ${if (src.size == 1) "ticket" else "tickets"} to ${targets.size} more ${if (targets.size == 1) "day" else "days"}")
     }
 
@@ -554,18 +571,22 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
 
     fun submitAll() {
         val a = api ?: return
-        if (submitting || drafts.isEmpty()) return
+        // An entry being retried on its own is already on its way.
+        val waiting = drafts.filter { it.id !in retrying }
+        if (submitting || waiting.isEmpty()) return
+        placeDrafts(waiting.map { it.date })
+        val ready = drafts.filter { it.id !in retrying }
         viewModelScope.launch {
             submitting = true
             submitProgress = 0f
-            val batch = drafts.sortedWith(compareBy({ it.date }, { it.start })).toList()
+            val batch = ready.sortedWith(compareBy({ it.date }, { it.start }))
             submitDone = 0
             submitTotal = batch.size
             var ok = 0
             var total = 0L
             batch.forEachIndexed { i, d ->
                 try {
-                    a.addWorklog(d, zone)
+                    send(a, d)
                     detailsCache.remove(d.issue.key)
                     d.meetingKey?.let { dismissedMeetings += it }
                     drafts.removeAll { it.id == d.id }
@@ -573,7 +594,7 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
                     total += d.seconds
                 } catch (e: Exception) {
                     val idx = drafts.indexOfFirst { it.id == d.id }
-                    if (idx >= 0) drafts[idx] = d.copy(error = friendly(e))
+                    if (idx >= 0) drafts[idx] = drafts[idx].copy(error = friendly(e))
                 }
                 submitProgress = (i + 1f) / batch.size
                 submitDone = i + 1
@@ -590,23 +611,45 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Entries being sent again on their own. */
+    private val retrying = mutableSetOf<Long>()
+
+    /** Sends one entry, keeping its attempt on the draft (and on disk) until the outcome is known. */
+    private suspend fun send(a: JiraApi, d: Draft) = a.addWorklog(
+        d, zone, store.accountId,
+        allowTodo = d.issue.key == timeOff?.key,
+        known = worklogs[d.date].orEmpty().filter { it.issueKey == d.issue.key }.map { it.id }.toSet(),
+        onAttempt = { attempt ->
+            val i = drafts.indexOfFirst { it.id == d.id }
+            if (i >= 0) {
+                drafts[i] = drafts[i].copy(attempt = attempt)
+                val list = drafts.toList()
+                withContext(Dispatchers.IO) { cache.saveDrafts(list) }
+            }
+        },
+    )
+
     /** Sends one failed entry again. */
     fun retryDraft(id: Long) {
         val a = api ?: return
-        val d = drafts.firstOrNull { it.id == id } ?: return
+        if (submitting || drafts.none { it.id == id } || !retrying.add(id)) return
+        placeDrafts(drafts.filter { it.id == id }.map { it.date })
+        val d = drafts.first { it.id == id }
         val i = drafts.indexOf(d)
         drafts[i] = d.copy(error = null)
         viewModelScope.launch {
             try {
-                a.addWorklog(d, zone)
+                send(a, d)
                 detailsCache.remove(d.issue.key)
                 drafts.removeAll { it.id == id }
                 messages.tryEmit("Logged ${formatDuration(d.seconds)} on ${d.issue.key}")
                 refresh()
             } catch (e: Exception) {
                 val j = drafts.indexOfFirst { it.id == id }
-                if (j >= 0) drafts[j] = d.copy(error = friendly(e))
+                if (j >= 0) drafts[j] = drafts[j].copy(error = friendly(e))
                 failures++
+            } finally {
+                retrying -= id
             }
         }
     }

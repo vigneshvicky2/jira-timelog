@@ -5,6 +5,14 @@ data class ChangelogEntry(val version: String, val title: String, val items: Lis
 
 val CHANGELOG = listOf(
     ChangelogEntry(
+        "1.6.1", "Safer logging",
+        listOf(
+            "No double entries: if the connection drops while logging, Retry first checks whether Jira already saved the entry.",
+            "Time can't go on tickets that are still To Do. Move them to In Progress first.",
+            "Tickets on the same day now follow each other from 10:00 instead of all starting then. Times you pick yourself stay put.",
+        ),
+    ),
+    ChangelogEntry(
         "1.6.0", "Sign in with Atlassian",
         listOf(
             "New: sign in on Atlassian's own page. No API key to create or paste.",

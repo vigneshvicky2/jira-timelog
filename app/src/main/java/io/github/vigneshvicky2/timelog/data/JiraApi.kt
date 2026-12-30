@@ -7,6 +7,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import io.github.vigneshvicky2.timelog.formatDuration
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -85,6 +86,7 @@ class JiraApi(private val site: String, private val base: String, private val au
                     start = started.toLocalTime(),
                     seconds = w.optLong("timeSpentSeconds"),
                     comment = adfText(w.opt("comment")).replace(Regex("\\s+"), " ").trim(),
+                    created = runCatching { OffsetDateTime.parse(w.getString("created"), STARTED).toInstant() }.getOrNull(),
                 )
             }
     }
@@ -229,14 +231,59 @@ class JiraApi(private val site: String, private val base: String, private val au
         Issue(o.getString("key"), o.optJSONObject("fields")?.optString("summary").orEmpty())
     }
 
-    suspend fun addWorklog(d: Draft, zone: ZoneId) = io {
+    /** Ids of worklogs this client created, so they are never mistaken for a lost one. */
+    private val created = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Logs one entry. Refuses tickets that are still To Do (checked live, so a stale draft can't slip
+     * through) unless [allowTodo]. If an earlier try ended without an answer ([Draft.attempt]), looks
+     * for its worklog first and doesn't send it again. [onAttempt] lets the caller keep that state
+     * with the draft; it runs before anything is sent.
+     */
+    suspend fun addWorklog(
+        d: Draft, zone: ZoneId, accountId: String,
+        allowTodo: Boolean = false, known: Set<String> = emptySet(), onAttempt: suspend (Attempt?) -> Unit = {},
+    ) {
+        d.attempt?.let { a ->
+            val at = a.date.atTime(a.start).atZone(zone).toInstant().toEpochMilli()
+            val logs = try {
+                issueWorklogs(Issue(a.key, ""), accountId, at - 60_000, at + 60_000, zone)
+            } catch (e: JiraException) {
+                if (e.code == 404) emptyList() else throw e // the ticket is gone: nothing to find
+            }
+            val hit = a.findIn(logs)
+            if (hit != null) created += hit.id
+            if (hit != null && a.matches(d)) return
+            onAttempt(null)
+            if (hit != null) throw JiraException(
+                409, "Jira already saved ${formatDuration(a.seconds)} on ${a.key} from your last try. Retry to log this one as well, or remove it.",
+            )
+        }
+        if (!allowTodo) {
+            val status = io { JSONObject(request("GET", "/rest/api/3/issue/${d.issue.key}?fields=status")) }
+                .optJSONObject("fields")?.optJSONObject("status")
+            if (status?.optJSONObject("statusCategory")?.optString("key") == "new") throw JiraException(
+                409, "${d.issue.key} is still ${status.optString("name").ifBlank { "To Do" }}. Move it to In Progress before logging time.",
+            )
+        }
+        onAttempt(Attempt.of(d, known + created))
+        try {
+            created += postWorklog(d, zone)
+        } catch (e: JiraException) {
+            // Jira answered no, so nothing was saved. Timeouts and server errors leave it unknown.
+            if (e.code != 408 && e.code < 500) onAttempt(null)
+            throw e
+        }
+    }
+
+    /** Returns the new worklog's id. */
+    private suspend fun postWorklog(d: Draft, zone: ZoneId): String = io {
         val started = d.date.atTime(d.start).atZone(zone).format(STARTED)
         val body = JSONObject()
             .put("timeSpentSeconds", d.seconds)
             .put("started", started)
         if (d.comment.isNotBlank()) body.put("comment", adf(d.comment))
-        request("POST", "/rest/api/3/issue/${d.issue.key}/worklog", body)
-        Unit
+        JSONObject(request("POST", "/rest/api/3/issue/${d.issue.key}/worklog", body)).optString("id")
     }
 
     suspend fun deleteWorklog(issueKey: String, id: String) = io {

@@ -30,6 +30,8 @@ data class Worklog(
     val start: LocalTime,
     val seconds: Long,
     val comment: String,
+    /** When Jira saved it; only read when checking for a lost reply. */
+    val created: java.time.Instant? = null,
 )
 
 data class Meeting(
@@ -52,6 +54,10 @@ data class Draft(
     val comment: String,
     val meetingKey: String? = null,
     val error: String? = null,
+    /** Set while it's unknown whether Jira saved this entry. */
+    val attempt: Attempt? = null,
+    /** True while Stint picks the start time; false once the user has chosen one. */
+    val autoStart: Boolean = false,
 )
 
 enum class CalendarStatus { Unknown, NoPermission, NoCalendars, Ok }
