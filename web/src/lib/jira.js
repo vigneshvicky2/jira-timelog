@@ -1,5 +1,5 @@
 import { addDays, fmt, fromIso, jiraStarted, parseStarted } from './time.js'
-import { buildBurndown, pickSprint } from './burndown.js'
+import { buildBurndown, hoursView, isWork, pickSprint, pointsView } from './burndown.js'
 import { TRACKING_FIELDS, trackingOf } from './progress.js'
 import { attemptOf, findSent, outcomeUnknown, sameEntry } from './sent.js'
 
@@ -158,7 +158,7 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
       })
     },
 
-    /** Burndown of the sprint called [name], or of [project]'s last closed sprint; null when there's nothing to draw. */
+    /** Burndown { name, views } of the sprint called [name], or of [project]'s last closed sprint; null when there's nothing to draw. */
     async burndown(project, name) {
       const field = await findSprintField()
       if (!field) return null
@@ -167,7 +167,29 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
       const jql = name ? `sprint = ${quote(name)}` : `project = ${quote(project)} AND sprint in closedSprints() ORDER BY updated DESC`
       const sprint = pickSprint(sprintsOf(await search(jql, [field], 100)), project, name)
       if (!sprint) return null
-      const issues = await search(`sprint = ${sprint.id}`, ['summary', 'status', 'timeoriginalestimate', 'statuscategorychangedate', 'worklog'], 400)
+      const [pointFields, statuses] = await Promise.all([findPointsFields().catch(() => []), request('GET', 'rest/api/3/status').catch(() => [])])
+      const issues = await search(`sprint = ${sprint.id}`, ['summary', 'status', 'created', 'timeoriginalestimate', 'statuscategorychangedate', 'worklog', ...pointFields], 400)
+      // A site can have two story point fields; the one this sprint really uses counts.
+      const used = (id) => issues.filter((o) => typeof o.fields?.[id] === 'number').length
+      const pointField = [...pointFields].sort((a, b) => used(b) - used(a))[0]
+      const doneIds = new Set(statuses.filter((s) => s.statusCategory?.key === 'done').map((s) => String(s.id)))
+      const ms = (t) => Date.parse(t.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))
+      /** What each change to a ticket's points, status or sprint replaced. */
+      const historyOf = async (key) => {
+        const out = []
+        for (let startAt = 0, page; !page || (!page.isLast && page.values.length); startAt += page.values.length) {
+          page = await request('GET', `rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=100`)
+          for (const { created, items } of page.values) {
+            for (const i of items) {
+              if (i.fieldId === pointField) out.push({ at: ms(created), field: 'points', from: parseFloat(i.fromString) || 0 })
+              else if (i.fieldId === 'status') out.push({ at: ms(created), field: 'done', from: doneIds.has(String(i.from)) })
+              else if (i.fieldId === field) out.push({ at: ms(created), field: 'inSprint', from: (i.from || '').split(/,\s*/).includes(String(sprint.id)) })
+            }
+          }
+        }
+        return out
+      }
+      const pointed = []
       const tickets = []
       const queue = [...issues]
       const worker = async () => {
@@ -176,16 +198,21 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
           // Search returns a ticket's first 20 worklogs; the rest need their own request.
           let logs = f.worklog?.worklogs
           if (!logs || f.worklog.total > logs.length) logs = (await request('GET', `rest/api/3/issue/${key}/worklog?maxResults=5000`)).worklogs || []
+          const isDone = f.status?.statusCategory?.key === 'done'
+          if (f[pointField] > 0 && isWork(f)) pointed.push({ points: f[pointField], done: isDone, created: ms(f.created), history: await historyOf(key) })
           tickets.push({
             summary: f.summary || '',
             estimate: f.timeoriginalestimate || 0,
             logs: logs.map((w) => ({ date: parseStarted(w.started).date, seconds: w.timeSpentSeconds })),
-            doneAt: f.status?.statusCategory?.key === 'done' ? f.statuscategorychangedate?.replace(/([+-]\d\d)(\d\d)$/, '$1:$2') || null : null,
+            doneAt: isDone ? f.statuscategorychangedate?.replace(/([+-]\d\d)(\d\d)$/, '$1:$2') || null : null,
           })
         }
       }
       await Promise.all(Array.from({ length: 6 }, worker))
-      return buildBurndown({ name: sprint.name, start: sprint.startDate, end: sprint.endDate, closed: sprint.completeDate }, tickets)
+      const info = { name: sprint.name, start: sprint.startDate, end: sprint.endDate, closed: sprint.completeDate }
+      const hours = buildBurndown(info, tickets)
+      const views = [pointsView(info, pointed, tickets.filter(isWork).length), hours && hoursView(hours)].filter(Boolean)
+      return views.length ? { name: sprint.name, views } : null
     },
 
     /** The sprint's shared "Time off" ticket; falls back to the newest open one. */

@@ -33,6 +33,9 @@ function Overlay({ from, to, sub }) {
   // old: the finished sprint is struck through; wait: its burndown is still loading; then chart and new
   const [phase, setPhase] = useState('old')
   const [drawn, setDrawn] = useState(false)
+  const [viewId, setViewId] = useState(null)
+  const views = burndown?.views || []
+  const view = views.find((v) => v.id === viewId) || views[0]
   const [hold, setHold] = useState(false) // pointing at the chart keeps it open
   const cheered = useRef(false)
   const close = () => useStore.getState().dismissSprintChange()
@@ -52,9 +55,9 @@ function Overlay({ from, to, sub }) {
       if (burndown === undefined) h = setTimeout(() => setPhase('new'), 6000)
       else setPhase(burndown ? 'chart' : 'new')
     }
-    if (phase === 'chart' && drawn && !hold) h = setTimeout(() => setPhase('new'), 4000)
+    if (phase === 'chart' && drawn && !hold) h = setTimeout(() => setPhase('new'), 5000 + Math.min(3, view.jokes.length) * 3000)
     return () => clearTimeout(h)
-  }, [phase, burndown, drawn, hold])
+  }, [phase, burndown, drawn, hold, view])
   useEffect(() => {
     if (phase !== 'new') return
     const confetti = cheered.current ? 0 : setTimeout(cheer, 500)
@@ -63,7 +66,7 @@ function Overlay({ from, to, sub }) {
   }, [phase])
   const onDrawn = () => {
     setDrawn(true)
-    if (finished(burndown)) { cheered.current = true; cheer() }
+    if (finished(view) && !cheered.current) { cheered.current = true; cheer() }
   }
 
   return (
@@ -104,7 +107,8 @@ function Overlay({ from, to, sub }) {
           {phase === 'chart' && (
             <motion.div key="chart" className="sc-chart" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.86, y: -16, transition: { duration: 0.35, ease: INOUT } }} transition={{ duration: 0.5, ease: OUT }}>
-              <Burndown data={burndown} onDrawn={onDrawn} onHold={setHold} />
+              <Burndown key={view.id} name={burndown.name} view={view} views={views} onDrawn={onDrawn} onHold={setHold}
+                onView={(id) => { setDrawn(false); setViewId(id) }} />
               <button className="sc-skip" onClick={(e) => { e.stopPropagation(); next() }}>{drawn ? 'Next' : 'Skip'}</button>
             </motion.div>
           )}

@@ -1,5 +1,5 @@
 import { JiraError, NOT_FOUND, OFFLINE } from './jira.js'
-import { buildBurndown } from './burndown.js'
+import { buildBurndown, hoursView, pointsView } from './burndown.js'
 import { addDays, isWeekend, iso, todayIso } from './time.js'
 
 // Fake data for ?demo, so the UI can be explored and screenshotted without a Jira account.
@@ -45,7 +45,14 @@ function demoBurndown() {
   const tickets = Array.from({ length: 10 }, (_, i) => ({ summary: `Ticket ${i + 1}`, estimate: 30 * H, logs: [], doneAt: i < 9 ? end.toISOString() : null }))
   days.forEach((date, i) => tickets.forEach((t) => t.logs.push({ date, seconds: (perDay[i] / tickets.length) * H })))
   tickets[9].logs.splice(-3)
-  return buildBurndown({ name: 'Sprint 41 · Payments polish', start: start.toISOString(), end: end.toISOString() }, tickets)
+  const sprint = { name: 'Sprint 41 · Payments polish', start: start.toISOString(), end: end.toISOString() }
+  // points added hours after the sprint started, every ticket closed on the last afternoon
+  const t0 = start.getTime(), t1 = end.getTime(), HOUR = 36e5
+  const pointed = [3, 2, 5].map((points, i) => ({
+    points, done: true, created: t0 - 48 * HOUR,
+    history: [{ at: t0 + 5 * HOUR, field: 'points', from: 0 }, { at: t1 - (5 - i * 2) * HOUR, field: 'done', from: false }],
+  }))
+  return { name: sprint.name, views: [pointsView(sprint, pointed, tickets.length), hoursView(buildBurndown(sprint, tickets))] }
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))

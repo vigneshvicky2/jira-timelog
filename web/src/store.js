@@ -860,7 +860,7 @@ export const useStore = create((set, get) => ({
     try {
       const burndown = await api.burndown(team.key)
       if (burndown) set({ burndown, sprintChange: { from: burndown.name, to: sprint.name } })
-      else get().toast("The last sprint has no time estimates, so there's no burndown to show.")
+      else get().toast("The last sprint has no story points or time estimates, so there's no burndown to show.")
     } catch (e) {
       get().toast(`Couldn't load the last sprint. ${friendlyError(e)}`, 'error')
     } finally {

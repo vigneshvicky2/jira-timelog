@@ -7,6 +7,15 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.0',
+    date: '2026-12-31',
+    title: 'A burndown with opinions',
+    items: [
+      { icon: 'flag', title: "Jira's burndown, animated", text: 'The sprint-end animation now draws your story points, weekends included. Switch to hours any time.' },
+      { icon: 'sparkle', title: 'Honest feedback', text: 'Stint jokes about the shape of your burndown, and says how to improve the next one.' },
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-31',
     title: 'Watch the sprint burn down',

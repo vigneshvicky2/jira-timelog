@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildBurndown, finished, pickSprint } from '../src/lib/burndown.js'
+import { buildBurndown, finished, hoursView, pickSprint, pointsView } from '../src/lib/burndown.js'
 
 const H = 3600
 // Wed 16 Dec 2026 to Wed 23 Dec 2026, local time
@@ -51,4 +51,42 @@ test("the last sprint is the team's own, not one a single ticket visited", () =>
   assert.equal(pickSprint(issues, 'RPC'), ours)
   assert.equal(pickSprint(issues, 'RPC', 'Z'), older)
   assert.equal(pickSprint([], 'RPC'), null)
+})
+
+// The real Santa Claus sprint's shape in Jira: 0 points at the start, 5 a few hours in, 4 and then 1 done on the last day.
+const at = (s) => Date.parse(s)
+const santa = { name: 'Santa Claus', start: '2026-12-15T09:00:00', end: '2026-12-29T09:00:00', closed: '2026-12-29T16:00:00' }
+const pt = (points, set, done, extra = []) => ({
+  points, done: !!done, created: at('2026-12-10T10:00:00'),
+  history: [{ at: at(set), field: 'points', from: 0 }, ...(done ? [{ at: at(done), field: 'done', from: false }] : []), ...extra],
+})
+const two = [pt(4, '2026-12-15T13:00:00', '2026-12-29T10:00:00'), pt(1, '2026-12-15T13:00:00', '2026-12-29T13:00:00')]
+
+test("story points follow Jira's chart: up when added, straight down when done", () => {
+  const v = pointsView(santa, two, 27)
+  assert.deepEqual(v.line.map((p) => p.v), [0, 0, 5, 5, 1, 1, 0, 0])
+  assert.deepEqual([v.total, v.left, finished(v)], [5, 0, true])
+  assert.equal(v.days.length, 15)
+  assert.equal(v.days[5].v, 5)
+  assert.equal(v.weekends.length, 2)
+  assert.equal(v.stats(1)[1][1], 5)
+  assert.deepEqual(v.jokes.map((j) => j.icon), ['🪂', '🕵️', '🎅'])
+})
+test('points count only while the ticket is in the sprint', () => {
+  const added = pt(3, '2026-12-11T10:00:00', null, [{ at: at('2026-12-18T10:00:00'), field: 'inSprint', from: false }])
+  const v = pointsView(santa, [pt(5, '2026-12-11T10:00:00', '2026-12-17T10:00:00'), added], 2)
+  assert.deepEqual(v.line.map((p) => p.v), [5, 5, 0, 0, 3, 3])
+  assert.equal(finished(v), false)
+  // finished after the sprint closed: still left over
+  assert.equal(pointsView(santa, [pt(5, '2026-12-11T10:00:00', '2026-12-30T10:00:00')], 1).left, 5)
+})
+test('a steady sprint gets praise, and no points means no points chart', () => {
+  const steady = ['16', '18', '21', '23', '28'].map((d) => pt(2, '2026-12-11T10:00:00', `2026-12-${d}T12:00:00`))
+  assert.deepEqual(pointsView(santa, steady, 5).jokes.map((j) => j.icon), ['🖼️'])
+  assert.equal(pointsView(santa, [], 5), null)
+})
+test('the hours view draws the same numbers in hours', () => {
+  const v = hoursView(buildBurndown(sprint, [t(20, [log('2026-12-16', 4)])]))
+  assert.deepEqual([v.total, v.left, v.line[1].v], [20, 16, 16])
+  assert.ok(v.jokes.length)
 })
