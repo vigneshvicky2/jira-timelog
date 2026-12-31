@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef } from 'react'
 import { TARGET, addDays, addMonths, fmt, fromIso, isWeekend, longDate, monthLabel } from '../lib/time.js'
 import { isLeaveDay, loggedOn, pendingOn, useStore } from '../store.js'
-import { Icon } from './ui.jsx'
+import { Icon, Spinner } from './ui.jsx'
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -119,6 +119,8 @@ function DayCell({ d, inMonth }) {
 /** The active sprint: name, workdays left and how much of it has gone. */
 export function SprintCard({ compact = false }) {
   const sprint = useStore((s) => s.sprint)
+  const replaying = useStore((s) => s.replaying)
+  const replaySprint = useStore((s) => s.replaySprint)
   if (!sprint) return null
   const left = workdaysLeft(sprint)
   const gone = elapsed(sprint)
@@ -141,6 +143,9 @@ export function SprintCard({ compact = false }) {
         </div>
       )}
       {sub && !compact && <div className="sprint-card-sub">{done ? `${sub} · the next sprint hasn't started yet` : sub}</div>}
+      <button className="link-btn sprint-replay" onClick={replaySprint} disabled={replaying}>
+        {replaying ? <><Spinner size={12} /> Adding up the sprint</> : "Last sprint's burndown"}
+      </button>
     </motion.div>
   )
 }

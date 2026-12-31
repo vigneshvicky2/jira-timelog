@@ -168,6 +168,9 @@ export const useStore = create((set, get) => ({
   teamLater: false,
   /** { from, to } when a new sprint started since the last visit; cleared once celebrated. */
   sprintChange: null,
+  /** The finished sprint's burndown for that celebration: undefined while loading, null when there is none. */
+  burndown: null,
+  replaying: false,
   /** False while the launch splash plays, so the sprint celebration waits for it. */
   splashDone: false,
   timeOff: null,
@@ -843,8 +846,26 @@ export const useStore = create((set, get) => ({
       return
     }
     const seen = LS.get(P + 'seenSprint', null)
-    if (sameTeam && seen && seen !== name && !active.includes(seen)) set({ sprintChange: { from: seen, to: name } })
+    if (sameTeam && seen && seen !== name && !active.includes(seen)) {
+      set({ sprintChange: { from: seen, to: name }, burndown: undefined })
+      api.burndown(get().team.key, seen).catch(() => null).then((burndown) => set({ burndown }))
+    }
     LS.set(P + 'seenSprint', name)
+  },
+  /** Plays the last finished sprint's burndown again. */
+  async replaySprint() {
+    const { team, sprint, replaying } = get()
+    if (!api || !team || !sprint || replaying) return
+    set({ replaying: true })
+    try {
+      const burndown = await api.burndown(team.key)
+      if (burndown) set({ burndown, sprintChange: { from: burndown.name, to: sprint.name } })
+      else get().toast("The last sprint has no time estimates, so there's no burndown to show.")
+    } catch (e) {
+      get().toast(`Couldn't load the last sprint. ${friendlyError(e)}`, 'error')
+    } finally {
+      set({ replaying: false })
+    }
   },
   /** The user says project [key] is their team. */
   setTeam(key) {

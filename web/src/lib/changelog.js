@@ -7,6 +7,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.0',
+    date: '2026-12-31',
+    title: 'Watch the sprint burn down',
+    items: [
+      { icon: 'flag', title: 'Sprint burndown', text: 'When a sprint ends, its burndown draws itself before the new sprint starts.' },
+      { icon: 'clock', title: 'Based on hours', text: 'It follows the time your team logs against the estimates, day by day.' },
+      { icon: 'sparkle', title: 'Play it again', text: "Open Last sprint's burndown on the sprint card any time." },
+    ],
+  },
+  {
     version: '1.7.3',
     date: '2026-12-31',
     title: 'Your sprint stays yours',

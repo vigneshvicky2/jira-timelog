@@ -1,5 +1,6 @@
 import { JiraError, NOT_FOUND, OFFLINE } from './jira.js'
-import { addDays, isWeekend, todayIso } from './time.js'
+import { buildBurndown } from './burndown.js'
+import { addDays, isWeekend, iso, todayIso } from './time.js'
 
 // Fake data for ?demo, so the UI can be explored and screenshotted without a Jira account.
 const SPRINT = 'Sprint 42'
@@ -34,6 +35,18 @@ const OTHER_TEAM = new URLSearchParams(location.search).has('otherteam')
       sprintInfo: { id: 7, name: 'OPS Sprint 7', start: SPRINT_INFO.start, end: new Date(Date.now() + 864e5).toISOString() },
     }]
   : []
+
+// the sprint before it: ten tickets worked on day by day, one of them not quite finished
+function demoBurndown() {
+  const start = new Date(SPRINT_INFO.start); start.setDate(start.getDate() - 14)
+  const end = new Date(start); end.setDate(end.getDate() + 13); end.setHours(18, 0, 0, 0)
+  const days = Array.from({ length: 14 }, (_, i) => addDays(iso(start), i)).filter((d) => !isWeekend(d))
+  const perDay = [14, 22, 30, 18, 34, 38, 20, 36, 40, 36]
+  const tickets = Array.from({ length: 10 }, (_, i) => ({ summary: `Ticket ${i + 1}`, estimate: 30 * H, logs: [], doneAt: i < 9 ? end.toISOString() : null }))
+  days.forEach((date, i) => tickets.forEach((t) => t.logs.push({ date, seconds: (perDay[i] / tickets.length) * H })))
+  tickets[9].logs.splice(-3)
+  return buildBurndown({ name: 'Sprint 41 · Payments polish', start: start.toISOString(), end: end.toISOString() }, tickets)
+}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -97,6 +110,10 @@ export function createDemoJira() {
             { key: 'WEB-252', summary: 'Remove the old promo code service', points: null },
           ]
         : ISSUES.map((i) => ({ key: i.key, summary: i.summary, points: null }))
+    },
+    async burndown() {
+      await wait(700)
+      return demoBurndown()
     },
     async savePoints() {
       await wait(500)

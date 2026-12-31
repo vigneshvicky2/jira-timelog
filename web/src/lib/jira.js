@@ -1,4 +1,5 @@
 import { addDays, fmt, fromIso, jiraStarted, parseStarted } from './time.js'
+import { buildBurndown, pickSprint } from './burndown.js'
 import { TRACKING_FIELDS, trackingOf } from './progress.js'
 import { attemptOf, findSent, outcomeUnknown, sameEntry } from './sent.js'
 
@@ -155,6 +156,36 @@ export function createJira({ site, email, token, mode }, { onSignedOut } = {}) {
           tracking: trackingOf(o.fields),
         }
       })
+    },
+
+    /** Burndown of the sprint called [name], or of [project]'s last closed sprint; null when there's nothing to draw. */
+    async burndown(project, name) {
+      const field = await findSprintField()
+      if (!field) return null
+      const quote = (t) => `"${t.replace(/(["\\])/g, '\\$1')}"`
+      const sprintsOf = (issues) => issues.map((o) => ({ key: o.key, sprints: Array.isArray(o.fields?.[field]) ? o.fields[field] : [] }))
+      const jql = name ? `sprint = ${quote(name)}` : `project = ${quote(project)} AND sprint in closedSprints() ORDER BY updated DESC`
+      const sprint = pickSprint(sprintsOf(await search(jql, [field], 100)), project, name)
+      if (!sprint) return null
+      const issues = await search(`sprint = ${sprint.id}`, ['summary', 'status', 'timeoriginalestimate', 'statuscategorychangedate', 'worklog'], 400)
+      const tickets = []
+      const queue = [...issues]
+      const worker = async () => {
+        while (queue.length) {
+          const { key, fields: f = {} } = queue.shift()
+          // Search returns a ticket's first 20 worklogs; the rest need their own request.
+          let logs = f.worklog?.worklogs
+          if (!logs || f.worklog.total > logs.length) logs = (await request('GET', `rest/api/3/issue/${key}/worklog?maxResults=5000`)).worklogs || []
+          tickets.push({
+            summary: f.summary || '',
+            estimate: f.timeoriginalestimate || 0,
+            logs: logs.map((w) => ({ date: parseStarted(w.started).date, seconds: w.timeSpentSeconds })),
+            doneAt: f.status?.statusCategory?.key === 'done' ? f.statuscategorychangedate?.replace(/([+-]\d\d)(\d\d)$/, '$1:$2') || null : null,
+          })
+        }
+      }
+      await Promise.all(Array.from({ length: 6 }, worker))
+      return buildBurndown({ name: sprint.name, start: sprint.startDate, end: sprint.endDate, closed: sprint.completeDate }, tickets)
     },
 
     /** The sprint's shared "Time off" ticket; falls back to the newest open one. */
