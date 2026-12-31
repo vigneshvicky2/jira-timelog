@@ -353,7 +353,7 @@ button.avatar:hover { transform: scale(1.06); }
 }
 .sec-icon { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--primary-weak); color: var(--primary); }
 .sec-icon.leave { background: var(--leave-weak); color: var(--leave-ink); }
-.sec-icon.other { background: var(--surface-3); color: var(--muted); }
+.sec-icon.other, .sec-icon.teams { background: var(--surface-3); color: var(--muted); }
 .sec-title { font-weight: 800; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
 .sec-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty-row { color: var(--muted); flex-direction: row !important; justify-content: flex-start !important; align-items: center; gap: 8px; border-right: 0 !important; grid-column: 1 / -1; padding: 18px 16px !important; }
@@ -1067,3 +1067,12 @@ button.avatar:hover { transform: scale(1.06); }
   .wn-scrim { align-items: end; padding: 0; }
   .wn { width: 100%; border-radius: 28px 28px 0 0; max-height: 88vh; }
 }
+
+/* ---------- team ---------- */
+.set-select {
+  height: 38px; padding: 0 10px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.team-why { margin: 0; }
+.team-opts { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+.team-opt { border: 1.5px solid var(--border); padding: 14px; }

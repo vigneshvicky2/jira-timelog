@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { CALENDAR_SCRIPT } from '../lib/appsScript.js'
 import { reminderFor } from '../lib/messages.js'
+import { projectOf } from '../lib/team.js'
 import { DEMO, useStore } from '../store.js'
 import { Icon, Modal, Spinner } from './ui.jsx'
 
@@ -64,6 +65,8 @@ export default function Settings({ onClose }) {
           </button>
         </div>
       </section>
+
+      <TeamPicker />
 
       <section className="set-sec">
         <div className="set-title">Reminders</div>
@@ -159,6 +162,30 @@ export default function Settings({ onClose }) {
         </a>
       </section>
     </Modal>
+  )
+}
+
+/** Whose sprint Stint follows, for people who also get tickets from other teams. */
+function TeamPicker() {
+  const team = useStore((s) => s.team)
+  const issues = useStore((s) => s.sprintIssues)
+  const setTeam = useStore((s) => s.setTeam)
+  const projects = [...new Set([...(team ? [team.key] : []), ...issues.map((i) => projectOf(i.key))])].sort()
+  if (!projects.length) return null
+  return (
+    <section className="set-sec">
+      <div className="set-title">Sprint</div>
+      <label className="switch-row">
+        <div>
+          <div className="strong"><Icon name="flag" size={15} /> My team</div>
+          <div className="muted small">Stint follows this project's sprint. Tickets from other teams stay in your list under “Other teams”.</div>
+        </div>
+        <select className="set-select" value={team?.key || ''} onChange={(e) => setTeam(e.target.value)}>
+          {!team && <option value="" disabled>Choose</option>}
+          {projects.map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </label>
+    </section>
   )
 }
 

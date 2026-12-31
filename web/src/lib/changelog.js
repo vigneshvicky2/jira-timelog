@@ -7,6 +7,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.3',
+    date: '2026-12-31',
+    title: 'Your sprint stays yours',
+    items: [
+      { icon: 'flag', title: 'Only your team\'s sprint', text: 'A ticket from another team no longer switches Stint to that team\'s sprint.' },
+      { icon: 'person', title: 'Other teams', text: 'Tickets from other teams get their own section, so you can still log time on them.' },
+      { icon: 'check', title: 'Which is your team?', text: 'If you have tickets from several teams, Stint asks once and remembers. You can change it in Settings.' },
+    ],
+  },
+  {
     version: '1.7.2',
     date: '2026-12-30',
     title: 'Safer logging',

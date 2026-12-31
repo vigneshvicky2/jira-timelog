@@ -6,6 +6,7 @@ import { CHANGELOG, unseenSince } from './lib/changelog.js'
 import { progressOf } from './lib/progress.js'
 import { outcomeUnknown } from './lib/sent.js'
 import { stackStarts } from './lib/stack.js'
+import { markOtherTeams, projectOf, resolveTeam, teamSprint } from './lib/team.js'
 import { TARGET, addDays, addMonths, fmt, fromIso, isWeekend, monthStart, todayIso } from './lib/time.js'
 
 const LS = {
@@ -36,7 +37,10 @@ const LS = {
 export const DEMO = new URLSearchParams(location.search).has('demo')
 const P = DEMO ? 'tl.demo.' : 'tl.'
 // ?demo&newsprint replays the new-sprint celebration
-if (DEMO && new URLSearchParams(location.search).has('newsprint')) LS.set(P + 'seenSprint', 'Sprint 41 · Payments polish')
+if (DEMO && new URLSearchParams(location.search).has('newsprint')) {
+  LS.set(P + 'seenSprint', 'Sprint 41 · Payments polish')
+  LS.set(P + 'team', { key: 'WEB', picked: true })
+}
 const DEFAULT_SETTINGS = { icsUrls: [], reminder: { enabled: false, time: '18:00', weekdaysOnly: true } }
 
 let api = null
@@ -76,18 +80,20 @@ export function orderRows(rows, order) {
     .map(([r]) => r)
 }
 export const ticketDraft = (s, d, key) => s.drafts.find((x) => x.date === d && x.issue.key === key && !x.meetingKey)
+/** Projects of the user's own team: the team itself plus anything else in its sprint. */
+const teamProjects = (s) => [...new Set([...(s.team ? [s.team.key] : []), ...s.sprintIssues.filter((i) => !i.otherTeam).map((i) => projectOf(i.key))])]
 const isLeaveLog = (s, w) => w.key === s.timeOff?.key || /time\s*off/i.test(w.summary || '')
 
 /**
  * The current-sprint ticket a remembered meeting ticket [mem] stands for, or null.
  * A meeting's last ticket is often last sprint's copy ("Scrum Ceremonies - Me" gets a new key
- * every sprint), so it is matched by key first, then by summary; anything not in the active
- * sprint is never suggested or auto-logged.
+ * every sprint), so it is matched by key first, then by summary among the team's own tickets;
+ * anything not in the active sprint is never suggested or auto-logged.
  */
 export function sprintTicketFor(s, mem) {
   if (!mem?.key) return null
   const pool = s.timeOff ? [...s.sprintIssues, s.timeOff] : s.sprintIssues
-  const hit = pool.find((i) => i.key === mem.key) || (mem.summary && pool.find((i) => norm(i.summary || '') === norm(mem.summary)))
+  const hit = pool.find((i) => i.key === mem.key) || (mem.summary && pool.find((i) => !i.otherTeam && norm(i.summary || '') === norm(mem.summary)))
   return hit ? { key: hit.key, summary: hit.summary } : null
 }
 
@@ -150,10 +156,16 @@ export const useStore = create((set, get) => ({
   worklogs: {},
   loadedMonths: {},
   loading: false,
+  /** The user's tickets in open sprints; those from another team's sprint have otherTeam set. */
   sprintIssues: [],
   sprintName: null,
-  /** The active sprint with its dates (the one ending soonest when there are several). */
+  /** The team's active sprint with its dates; null between sprints. */
   sprint: null,
+  /** The user's team, { key: project key, picked } (see lib/team.js). */
+  team: LS.get(P + 'team', null),
+  /** Projects to choose the team from while Stint can't tell; teamLater once put off for this visit. */
+  teamAsk: [],
+  teamLater: false,
   /** { from, to } when a new sprint started since the last visit; cleared once celebrated. */
   sprintChange: null,
   /** False while the launch splash plays, so the sprint celebration waits for it. */
@@ -276,8 +288,9 @@ export const useStore = create((set, get) => ({
     }
     LS.del('tl.config')
     LS.del('tl.me')
+    LS.del(P + 'team')
     api = null
-    set({ config: null, me: null, worklogs: {}, loadedMonths: {}, sprintIssues: [], sprintName: null, timeOff: null })
+    set({ config: null, me: null, worklogs: {}, loadedMonths: {}, sprintIssues: [], sprintName: null, sprint: null, team: null, teamAsk: [], teamLater: false, timeOff: null })
   },
 
   // ---------- loading ----------
@@ -291,13 +304,13 @@ export const useStore = create((set, get) => ({
     if (!api) return
     try {
       const issues = await api.sprintIssues()
-      const names = [...new Set(issues.map((i) => i.sprint).filter(Boolean))]
-      const infos = [...new Map(issues.filter((i) => i.sprintInfo).map((i) => [i.sprintInfo.id, i.sprintInfo])).values()]
-      const sprint = infos.sort((a, b) => (a.end ? Date.parse(a.end) : Infinity) - (b.end ? Date.parse(b.end) : Infinity))[0] || null
-      set({ sprintIssues: issues, sprintName: names.join(' · ') || null, sprint })
-      get().noteSprint(sprint?.name)
-      const projects = [...new Set(issues.map((i) => i.key.split('-')[0]))]
-      set({ timeOff: await api.timeOff(projects) })
+      const before = get().team
+      const { team, ask } = resolveTeam(issues, before)
+      const sprint = team && teamSprint(issues, team.key)
+      if (team) LS.set(P + 'team', team)
+      set({ team, teamAsk: ask, sprintIssues: markOtherTeams(issues, team?.key, sprint), sprintName: sprint?.name || null, sprint })
+      get().noteSprint(sprint?.name, team?.key === before?.key, issues.map((i) => i.sprintInfo?.name))
+      set({ timeOff: await api.timeOff(teamProjects(get())) })
       // Auto-added meeting drafts saved during an earlier sprint move to this sprint's ticket, or go.
       set((s) => ({
         drafts: s.drafts.flatMap((x) => {
@@ -614,10 +627,10 @@ export const useStore = create((set, get) => ({
   setTicketOrder(keys) {
     set((s) => ({ ticketOrder: [...keys, ...s.ticketOrder.filter((k) => !keys.includes(k))].slice(0, 300) }))
   },
-  /** Tickets to estimate in sprint poker, from the same projects as the user's sprint tickets. */
+  /** Tickets to estimate in sprint poker, from the projects of the user's own team. */
   pokerIssues(scope) {
     if (!api) return Promise.reject(new Error('Connect Stint to Jira to load tickets.'))
-    return api.pokerIssues(scope, [...new Set(get().sprintIssues.map((i) => i.key.split('-')[0]))])
+    return api.pokerIssues(scope, teamProjects(get()))
   },
   savePoints: (key, value) => (api ? api.savePoints(key, value) : Promise.reject(new Error('Connect Stint to Jira to save estimates.'))),
   searchAll: (q) => (api ? api.searchAll(q) : Promise.resolve([])),
@@ -822,11 +835,28 @@ export const useStore = create((set, get) => ({
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
   },
   /** Remembers the sprint; if it differs from the last one seen, queues the celebration once. */
-  noteSprint(name) {
-    if (!name) return
+  /** Celebrates a new sprint once: only for the [sameTeam], and only when the old one is no longer in [active]. */
+  noteSprint(name, sameTeam, active) {
+    if (!name) {
+      // A different team between sprints: its next sprint has nothing to follow on from.
+      if (!sameTeam) LS.del(P + 'seenSprint')
+      return
+    }
     const seen = LS.get(P + 'seenSprint', null)
-    if (seen && seen !== name) set({ sprintChange: { from: seen, to: name } })
+    if (sameTeam && seen && seen !== name && !active.includes(seen)) set({ sprintChange: { from: seen, to: name } })
     LS.set(P + 'seenSprint', name)
+  },
+  /** The user says project [key] is their team. */
+  setTeam(key) {
+    // loadSprint compares with the team set here, so the old team's sprint is dropped now.
+    if (key !== get().team?.key) LS.del(P + 'seenSprint')
+    const team = { key, picked: true }
+    LS.set(P + 'team', team)
+    set({ team, teamAsk: [] })
+    return get().loadSprint()
+  },
+  askTeamLater() {
+    set({ teamLater: true })
   },
   dismissWhatsNew() {
     if (!DEMO) markSeen()

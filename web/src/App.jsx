@@ -9,6 +9,7 @@ import Setup from './components/Setup.jsx'
 import Shortcuts from './components/Shortcuts.jsx'
 import Splash from './components/Splash.jsx'
 import SprintChange from './components/SprintChange.jsx'
+import TeamQuestion from './components/TeamQuestion.jsx'
 import WhatsNew from './components/WhatsNew.jsx'
 import Sidebar, { WeekStrip } from './components/Sidebar.jsx'
 import Timesheet from './components/Timesheet.jsx'
@@ -32,6 +33,7 @@ export default function App() {
       <Toasts />
       {!poker && <SprintChange />}
       {connected && !poker && <WhatsNew />}
+      {connected && !poker && <TeamQuestion />}
       <Confetti />
       <Splash />
     </MotionConfig>

@@ -49,12 +49,13 @@ export default function Timesheet({ onOpenSettings }) {
     return { pending, meet, logged }
   }, [drafts, worklogs, days])
 
-  // rows: leave, sprint tickets, then anything else with time on the selected days
+  // rows: leave, sprint tickets, tickets from other teams' sprints, then anything else with time on the selected days
   const sections = useMemo(() => {
     const seen = new Set()
     const take = (list) => list.filter((i) => i && !seen.has(i.key) && seen.add(i.key))
     const leave = take(timeOff ? [timeOff] : [])
-    const sprint = orderRows(take(sprintIssues), ticketOrder)
+    const sprint = orderRows(take(sprintIssues.filter((i) => !i.otherTeam)), ticketOrder)
+    const teams = orderRows(take(sprintIssues), ticketOrder)
     const others = [...pinned.map((p) => ({ ...p, pinned: true }))]
     for (const d of drafts) if (days.includes(d.date)) others.push(d.issue)
     for (const day of days) for (const w of worklogs[day] || []) others.push({ key: w.key, summary: w.summary })
@@ -62,6 +63,7 @@ export default function Timesheet({ onOpenSettings }) {
     return [
       leave.length && { id: 'leave', title: 'Leave', sub: 'Shared time-off ticket', icon: 'beach', rows: leave, leave: true },
       { id: 'sprint', title: 'Sprint tickets', sub: sprintName || 'Assigned to you in the active sprint', icon: 'bolt', rows: sprint },
+      teams.length && { id: 'teams', title: 'Other teams', sub: [...new Set(teams.map((i) => i.sprint).filter(Boolean))].join(' · '), icon: 'person', rows: teams },
       other.length && { id: 'other', title: 'Other tickets', sub: 'Searched, pinned or already logged', icon: 'search', rows: other },
     ].filter(Boolean)
   }, [timeOff, sprintIssues, pinned, drafts, days, worklogs, sprintName, ticketOrder])

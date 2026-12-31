@@ -27,6 +27,14 @@ const OTHER = [
   { key: 'DOC-12', summary: 'API onboarding guide' },
 ]
 
+// ?demo&otherteam adds a ticket from another team's sprint that ends sooner
+const OTHER_TEAM = new URLSearchParams(location.search).has('otherteam')
+  ? [{
+      ...OTHER[1], sprint: 'OPS Sprint 7', ...st('In Progress', 'indeterminate', 4 * H, H),
+      sprintInfo: { id: 7, name: 'OPS Sprint 7', start: SPRINT_INFO.start, end: new Date(Date.now() + 864e5).toISOString() },
+    }]
+  : []
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ?demo&flaky makes every other new entry fail once (and "Move to In Progress" fail), to show errors, Retry and rollback.
@@ -76,7 +84,7 @@ export function createDemoJira() {
     },
     async sprintIssues() {
       await wait(250)
-      return ISSUES.map((i) => ({ ...i, sprintInfo: SPRINT_INFO }))
+      return [...OTHER_TEAM, ...ISSUES.map((i) => ({ ...i, sprintInfo: SPRINT_INFO }))]
     },
     async pokerIssues(scope) {
       await wait(350)

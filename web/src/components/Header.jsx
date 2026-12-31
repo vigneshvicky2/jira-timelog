@@ -9,7 +9,7 @@ import { ended, shortLeft, workdaysLeft } from '../lib/sprint.js'
 export default function Header({ onSettings, onToggleReview, reviewCount }) {
   const me = useStore((s) => s.me)
   const sprintName = useStore((s) => s.sprintName)
-  const sprintCount = useStore((s) => s.sprintIssues.length)
+  const sprintCount = useStore((s) => s.sprintIssues.filter((i) => !i.otherTeam).length)
   const sprint = useStore((s) => s.sprint)
   const sprintLeft = shortLeft(sprint)
   const sprintUrgent = ended(sprint) || (workdaysLeft(sprint) ?? 99) <= 2
