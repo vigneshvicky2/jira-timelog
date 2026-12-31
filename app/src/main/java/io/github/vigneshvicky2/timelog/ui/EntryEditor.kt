@@ -392,7 +392,7 @@ private fun IssueSearch(vm: TimelogViewModel, onPick: (Issue) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
-        SprintPill(vm.sprintName, vm.suggestions.size, Modifier.padding(start = 4.dp, bottom = 6.dp))
+        SprintPill(vm.sprintName, vm.teamTickets.size, Modifier.padding(start = 4.dp, bottom = 6.dp))
         if (results.isEmpty() && remote.isEmpty() && !busy) {
             Text(
                 if (query.isBlank()) "No tickets assigned to you in the current sprint." else "No sprint tickets match “$query”.",

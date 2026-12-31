@@ -9,6 +9,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.vigneshvicky2.timelog.data.Team
+import io.github.vigneshvicky2.timelog.data.markOtherTeams
+import io.github.vigneshvicky2.timelog.data.project
+import io.github.vigneshvicky2.timelog.data.resolveTeam
+import io.github.vigneshvicky2.timelog.data.teamSprint
 import io.github.vigneshvicky2.timelog.data.CalendarRepo
 import io.github.vigneshvicky2.timelog.data.CalendarStatus
 import io.github.vigneshvicky2.timelog.data.Draft
@@ -72,10 +77,12 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
     private val pendingDeletes = mutableMapOf<String, kotlinx.coroutines.Job>()
     var hiddenWorklogs by mutableStateOf(setOf<String>()); private set
     val undoables = MutableSharedFlow<Undoable>(extraBufferCapacity = 4)
-    /** Only tickets assigned to the user in the active sprint. */
+    /** Tickets assigned to the user in open sprints; those from another team's sprint have otherTeam set. */
     var suggestions by mutableStateOf<List<Issue>>(emptyList()); private set
     var sprintName by mutableStateOf<String?>(null); private set
-    /** The active sprint with its dates, for the countdown. */
+    val teamTickets: List<Issue> get() = suggestions.filterNot { it.otherTeam }
+    val otherTeamTickets: List<Issue> get() = suggestions.filter { it.otherTeam }
+    /** The team's active sprint with its dates, for the countdown; null between sprints. */
     var sprint by mutableStateOf<io.github.vigneshvicky2.timelog.data.SprintInfo?>(null); private set
     /** Old and new sprint names when a new sprint started since the last visit; cleared once shown. */
     var sprintChange by mutableStateOf<Pair<String, String>?>(null); private set
@@ -83,6 +90,20 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
     var splashDone by mutableStateOf(false); private set
     fun onSplashDone() { splashDone = true }
     fun dismissSprintChange() { sprintChange = null }
+    var team by mutableStateOf(store.team); private set
+    /** Projects to choose the team from while Stint can't tell; teamLater once put off for this visit. */
+    var teamAsk by mutableStateOf<List<String>>(emptyList()); private set
+    var teamLater by mutableStateOf(false); private set
+    fun askTeamLater() { teamLater = true }
+
+    /** The user says project [key] is their team. */
+    fun pickTeam(key: String) {
+        // refresh compares with the team set here, so the old team's sprint is dropped now.
+        if (key != team?.key) store.seenSprint = null
+        team = Team(key, true).also { store.team = it }
+        teamAsk = emptyList()
+        refresh()
+    }
     /** The sprint's shared leave ticket (e.g. "Time off"). */
     var timeOff by mutableStateOf<Issue?>(null); private set
     var celebrate by mutableIntStateOf(0); private set
@@ -250,6 +271,10 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
         worklogs = emptyMap()
         suggestions = emptyList()
         sprintName = null
+        sprint = null
+        team = null
+        teamAsk = emptyList()
+        teamLater = false
         timeOff = null
         loadedOnce = false
     }
@@ -267,14 +292,18 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
                 loadedOnce = true
                 runCatching { a.currentSprintIssues() }
                     .onSuccess { list ->
-                        suggestions = list
-                        sprintName = list.mapNotNull { it.sprint }.distinct().joinToString(" · ").ifBlank { null }
-                        // The sprint ending soonest is the one the countdown follows.
-                        sprint = a.activeSprints.minByOrNull { it.end ?: java.time.Instant.MAX }
-                        noteSprint(sprint?.name)
+                        val before = team
+                        val (now, ask) = resolveTeam(list, before)
+                        if (now != before) store.team = now
+                        team = now
+                        teamAsk = ask
+                        sprint = now?.let { teamSprint(list, a.activeSprints, it.key) }
+                        suggestions = markOtherTeams(list, now?.key, sprint)
+                        sprintName = sprint?.name
+                        noteSprint(sprint?.name, now?.key == before?.key, a.activeSprints.map { it.name })
                     }
                     .onFailure { messages.tryEmit("Couldn't load sprint tickets: ${it.message}") }
-                val projects = suggestions.map { it.key.substringBefore('-') }.distinct()
+                val projects = (listOfNotNull(team?.key) + teamTickets.map { it.project }).distinct()
                 timeOff = a.timeOffIssue(projects)
                 val snap = io.github.vigneshvicky2.timelog.data.Cache.Snapshot(logs, suggestions, sprintName, timeOff, sprint)
                 withContext(Dispatchers.IO) { cache.saveSnapshot(snap) }
@@ -533,14 +562,14 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * The current-sprint ticket [remembered] stands for, or null. A meeting's last ticket is often
      * last sprint's copy ("Scrum Ceremonies - Me" gets a new key each sprint), so it is matched by
-     * key first, then by summary; tickets outside the active sprint are never suggested or auto-logged.
+     * key first, then by summary among the team's own tickets; tickets outside the active sprint are never suggested or auto-logged.
      */
     fun sprintTicketFor(remembered: Issue?): Issue? {
         if (remembered == null) return null
         val pool = suggestions + listOfNotNull(timeOff)
         fun norm(t: String) = t.trim().lowercase().replace(Regex("\\s+"), " ")
         return pool.firstOrNull { it.key == remembered.key }
-            ?: remembered.summary.takeIf { it.isNotBlank() }?.let { s -> pool.firstOrNull { norm(it.summary) == norm(s) } }
+            ?: remembered.summary.takeIf { it.isNotBlank() }?.let { s -> pool.firstOrNull { !it.otherTeam && norm(it.summary) == norm(s) } }
     }
     fun rememberMeeting(title: String, issue: Issue) = store.rememberMeeting(title, issue)
     fun isMeetingAdded(m: Meeting) = drafts.any { it.meetingKey == m.key }
@@ -804,11 +833,18 @@ class TimelogViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- sprint ----------
 
-    /** Remembers the sprint and, if it differs from the last one seen, queues the celebration. */
-    private fun noteSprint(name: String?) {
-        if (name.isNullOrBlank()) return
+    /**
+     * Remembers the sprint and queues the celebration if it differs from the last one seen: only
+     * for the [sameTeam], and only when the old one is no longer in [active].
+     */
+    private fun noteSprint(name: String?, sameTeam: Boolean, active: List<String>) {
+        if (name.isNullOrBlank()) {
+            // A different team between sprints: its next sprint has nothing to follow on from.
+            if (!sameTeam) store.seenSprint = null
+            return
+        }
         val seen = store.seenSprint
-        if (seen != null && seen != name) sprintChange = seen to name
+        if (sameTeam && seen != null && seen != name && seen !in active) sprintChange = seen to name
         store.seenSprint = name
     }
 

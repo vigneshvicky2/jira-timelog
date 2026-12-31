@@ -33,6 +33,11 @@ class Store(context: Context) {
         get() = prefs.getString("seenSprint", null)
         set(v) = prefs.edit().putString("seenSprint", v).apply()
 
+    /** The user's team (see Team.kt), or null until it's known. */
+    var team: Team?
+        get() = prefs.getString("team", null)?.let { Team(it, prefs.getBoolean("teamPicked", false)) }
+        set(v) = prefs.edit().putString("team", v?.key).putBoolean("teamPicked", v?.picked == true).apply()
+
     var reminderEnabled: Boolean
         get() = prefs.getBoolean("remEnabled", false)
         set(v) = prefs.edit().putBoolean("remEnabled", v).apply()
@@ -89,7 +94,7 @@ class Store(context: Context) {
     fun clearAccount() {
         prefs.edit().remove("token").remove("accountId").remove("displayName")
             .remove("authMode").remove("oauthAccess").remove("oauthHandle").remove("oauthExp")
-            .remove("cloudId").remove("pkce").apply()
+            .remove("cloudId").remove("pkce").remove("team").remove("teamPicked").apply()
     }
 
     // --- meeting title -> ticket memory ---

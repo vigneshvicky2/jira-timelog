@@ -12,6 +12,10 @@ data class Issue(
     val statusCategory: String = "",
     /** Only filled for sprint tickets (fetched together with the sprint). */
     val tracking: TimeTracking? = null,
+    /** Id of the active sprint the ticket is in. */
+    val sprintId: Long? = null,
+    /** True for a ticket in another team's sprint. */
+    val otherTeam: Boolean = false,
 )
 
 /** The active sprint, with its dates when Jira has them. */

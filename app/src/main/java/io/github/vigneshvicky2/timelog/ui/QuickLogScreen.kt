@@ -369,7 +369,8 @@ private fun DayPage(
         }
 
         item(key = "th") { SectionHeader("Sprint tickets", (vm.sprintName ?: "Current sprint") + " · long-press a ticket for details", Icons.Rounded.DirectionsRun) }
-        if (searchingNow && sprintShown.isEmpty()) {
+        val (othersShown, ownShown) = sprintShown.partition { it.otherTeam }
+        if (searchingNow && ownShown.isEmpty()) {
             item(key = "nosprint") {
                 Text(
                     "No sprint tickets match.",
@@ -379,7 +380,7 @@ private fun DayPage(
                 )
             }
         }
-        if (!searchingNow && vm.suggestions.isEmpty()) {
+        if (!searchingNow && ownShown.isEmpty()) {
             item(key = "empty") {
                 Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                     if (vm.loading) CircularProgressIndicator()
@@ -387,7 +388,7 @@ private fun DayPage(
                 }
             }
         }
-        itemsIndexed(sprintShown, key = { _, it -> it.key }) { i, issue ->
+        itemsIndexed(ownShown, key = { _, it -> it.key }) { i, issue ->
             TicketCard(
                 issue = issue,
                 seconds = vm.ticketSeconds(day, issue.key),
@@ -399,6 +400,25 @@ private fun DayPage(
                 modifier = Modifier.animateItem().enter(i + meetings.size),
                 pending = vm.pendingFor(issue.key),
             )
+        }
+
+        if (othersShown.isNotEmpty()) {
+            item(key = "teams") {
+                SectionHeader("Other teams", othersShown.mapNotNull { it.sprint }.distinct().joinToString(" · ").ifBlank { "From other teams' sprints" }, Icons.Rounded.DirectionsRun)
+            }
+            itemsIndexed(othersShown, key = { _, it -> it.key }) { i, issue ->
+                TicketCard(
+                    issue = issue,
+                    seconds = vm.ticketSeconds(day, issue.key),
+                    comment = vm.ticketComment(day, issue.key),
+                    free = remaining,
+                    onSet = { vm.setTicketTime(day, issue, it) },
+                    onComment = { vm.setTicketComment(day, issue.key, it) },
+                    onPeek = { vm.openPeek(issue) },
+                    modifier = Modifier.animateItem().enter(i + meetings.size),
+                    pending = vm.pendingFor(issue.key),
+                )
+            }
         }
 
         if (extras.isNotEmpty()) {

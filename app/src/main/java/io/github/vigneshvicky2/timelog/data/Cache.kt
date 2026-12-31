@@ -88,7 +88,7 @@ class Cache(context: Context) {
     companion object {
         fun issueJson(i: Issue): JSONObject = JSONObject()
             .put("key", i.key).put("summary", i.summary).put("sprint", i.sprint ?: "")
-            .put("status", i.status).put("statusCategory", i.statusCategory)
+            .put("status", i.status).put("statusCategory", i.statusCategory).put("otherTeam", i.otherTeam)
             .apply {
                 i.tracking?.let { t ->
                     put("tracking", JSONObject().put("spent", t.spent)
@@ -109,6 +109,7 @@ class Cache(context: Context) {
                     spent = t.optLong("spent"),
                 )
             },
+            otherTeam = o.optBoolean("otherTeam"),
         )
 
         private fun draftJson(d: Draft) = JSONObject()

@@ -5,6 +5,14 @@ data class ChangelogEntry(val version: String, val title: String, val items: Lis
 
 val CHANGELOG = listOf(
     ChangelogEntry(
+        "1.6.2", "Your sprint stays yours",
+        listOf(
+            "A ticket from another team no longer switches Stint to that team's sprint.",
+            "Tickets from other teams get their own section, so you can still log time on them.",
+            "If you have tickets from several teams, Stint asks once which is yours. You can change it in Settings.",
+        ),
+    ),
+    ChangelogEntry(
         "1.6.1", "Safer logging",
         listOf(
             "No double entries: if the connection drops while logging, Retry first checks whether Jira already saved the entry.",

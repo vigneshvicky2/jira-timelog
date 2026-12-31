@@ -126,11 +126,13 @@ class JiraApi(private val site: String, private val base: String, private val au
             val f = o.optJSONObject("fields")
             val sprints = field?.let { f?.optJSONArray(it) }
             var name: String? = null
+            var sprintId: Long? = null
             if (sprints != null) for (j in 0 until sprints.length()) {
                 val s = sprints.optJSONObject(j) ?: continue
                 if (s.optString("state") == "active") {
                     name = s.optString("name")
                     val id = s.optLong("id")
+                    sprintId = id
                     seen.getOrPut(id) {
                         SprintInfo(id, name, instantOrNull(s.optString("startDate")), instantOrNull(s.optString("endDate")))
                     }
@@ -142,6 +144,7 @@ class JiraApi(private val site: String, private val base: String, private val au
                 status = status?.optString("name").orEmpty(),
                 statusCategory = status?.optJSONObject("statusCategory")?.optString("key").orEmpty(),
                 tracking = f?.let { trackingOf(it) },
+                sprintId = sprintId,
             )
         }.also { activeSprints = seen.values.toList() }
     }

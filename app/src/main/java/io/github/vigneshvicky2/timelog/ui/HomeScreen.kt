@@ -125,6 +125,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.vigneshvicky2.timelog.data.Issue
 import io.github.vigneshvicky2.timelog.TARGET_SECONDS
 import io.github.vigneshvicky2.timelog.TimelogViewModel
 import io.github.vigneshvicky2.timelog.data.CalendarStatus
@@ -254,6 +255,7 @@ fun HomeScreen(vm: TimelogViewModel) {
 
     editor?.let { req -> EntranceScope { EntryEditor(vm, req) { editor = null } } }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
+    if (vm.teamAsk.isNotEmpty() && !vm.teamLater && vm.splashDone && vm.sprintChange == null && !showSettings) TeamDialog(vm)
 }
 
 // ------------------------------------------------------------------ header
@@ -451,16 +453,24 @@ private fun NeedsAttention(vm: TimelogViewModel) {
 /** The sprint at a glance: each ticket with time left and a thin bar. Tap for the full preview. */
 @Composable
 private fun SprintOverview(vm: TimelogViewModel) {
-    val list = vm.suggestions.filter { it.tracking != null }
+    Column {
+        TicketOverview(vm, vm.sprintName ?: "Sprint", vm.teamTickets)
+        TicketOverview(vm, "Other teams", vm.otherTeamTickets)
+    }
+}
+
+@Composable
+private fun TicketOverview(vm: TimelogViewModel, title: String, tickets: List<Issue>) {
+    val list = tickets.filter { it.tracking != null }
     if (list.isEmpty()) return
     val cs = MaterialTheme.colorScheme
     var expanded by rememberSaveable { mutableStateOf(false) }
     val shown = if (expanded) list else list.take(4)
     Column(Modifier.padding(top = 22.dp)) {
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
-            Text(vm.sprintName ?: "Sprint", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${list.size} tickets", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            Text("${list.size} ${if (list.size == 1) "ticket" else "tickets"}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
         }
         Spacer(Modifier.height(10.dp))
         Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
@@ -1157,6 +1167,20 @@ private fun SettingsDialog(vm: TimelogViewModel, onDismiss: () -> Unit) {
                 )
 
                 androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 18.dp))
+                val projects = (listOfNotNull(vm.team?.key) + vm.suggestions.map { it.key.substringBefore('-') }).distinct().sorted()
+                if (projects.isNotEmpty()) {
+                    SettingsSection("My team")
+                    Text("Stint follows this project's sprint. Tickets from other teams stay in your list under “Other teams”.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        projects.forEach { p ->
+                            androidx.compose.material3.FilterChip(vm.team?.key == p, { vm.pickTeam(p) }, { Text(p) })
+                        }
+                    }
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 18.dp))
+                }
                 SettingsSection("Reminders")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
@@ -1264,6 +1288,38 @@ private fun SettingsDialog(vm: TimelogViewModel, onDismiss: () -> Unit) {
             dismissButton = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Asked once when the user's sprint tickets come from several projects, so Stint follows the right sprint. */
+@Composable
+private fun TeamDialog(vm: TimelogViewModel) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = { vm.askTeamLater() },
+        title = { Text("Which is your team?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("You have sprint tickets from more than one team. Stint follows your team's sprint and keeps the rest under “Other teams”. You can change this in Settings.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                vm.teamAsk.forEach { p ->
+                    val own = vm.suggestions.filter { it.key.substringBefore('-') == p }
+                    Surface(onClick = { vm.pickTeam(p) }, shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(p, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                own.mapNotNull { it.sprint }.distinct().joinToString(" · ").ifBlank { "No open sprint" } +
+                                    " · ${own.size} ${if (own.size == 1) "ticket" else "tickets"}",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.askTeamLater() }) { Text("Not now") } },
+    )
 }
 
 @Composable
